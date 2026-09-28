@@ -7,7 +7,8 @@
  *   - Integrity         : GCM auth tag detects any bit-flip or byte substitution
  *   - Authenticity      : same auth tag prevents forged ciphertexts reaching decrypt()
  *
- * Key material: 32 bytes (256 bits), sourced from ENCRYPTION_KEY env var as 64 hex chars.
+ * Key material: 32 bytes (256 bits), sourced from ENCRYPTION_KEY as either
+ * 64 hex characters (existing installs) or canonical base64 (Render-generated keys).
  * IV:           12 bytes (96 bits), randomly generated per encrypt() call — NIST SP 800-38D
  *               recommendation for GCM; reusing an IV with the same key is cryptographically fatal.
  * Auth tag:     16 bytes (128 bits) — maximum GCM tag length, hardest to forge.
@@ -46,23 +47,25 @@ const ENCRYPTED_PREFIX = 'enc:v1:';
  * silently storing plaintext credentials in the database.
  */
 function getKey(): Buffer {
-  const keyHex = env.ENCRYPTION_KEY;
-  // Reject keys that are clearly wrong length before attempting the Buffer decode
-  if (keyHex.length !== KEY_LENGTH * 2) {
-    throw new Error(
-      `[crypto] ENCRYPTION_KEY must be exactly 64 hex characters (32 bytes / 256 bits). ` +
-        `Got ${keyHex.length} characters.`,
-    );
+  const keyValue = env.ENCRYPTION_KEY;
+
+  // Preserve compatibility with existing Replit keys, which are 32 bytes in hex.
+  if (/^[0-9a-fA-F]{64}$/.test(keyValue)) {
+    return Buffer.from(keyValue, 'hex');
   }
-  const key = Buffer.from(keyHex, 'hex');
-  // Double-check after decode — invalid hex chars silently produce shorter buffers
-  if (key.length !== KEY_LENGTH) {
-    throw new Error(
-      '[crypto] ENCRYPTION_KEY contains non-hex characters. ' +
-        'Use only 0-9 and a-f characters.',
-    );
+
+  // Render Blueprint generateValue creates 256-bit secrets encoded as standard base64.
+  const base64Key = Buffer.from(keyValue, 'base64');
+  if (
+    base64Key.length === KEY_LENGTH &&
+    base64Key.toString('base64') === keyValue
+  ) {
+    return base64Key;
   }
-  return key;
+
+  throw new Error(
+    '[crypto] ENCRYPTION_KEY must be 64 hex characters or canonical base64 for a 32-byte key.',
+  );
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────

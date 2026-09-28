@@ -1,0 +1,45 @@
+import { type Node } from "../e2ee/transport/binary/wa-binary.js";
+import type { DeviceStore } from "../e2ee/store/device-store.js";
+import type { FacebookE2EESocket } from "../e2ee/transport/noise/noise-socket.js";
+import type { E2EEClient } from "../e2ee/application/e2ee-client.js";
+import type { EventMapper } from "./event-mapper.js";
+import type { RawPreKeyBundle } from "../models/e2ee.js";
+import type { MediaUploadConfig } from "../models/media.js";
+type RetryReceiptHandler = (node: Node) => void | Promise<void>;
+export declare class E2EEHandler {
+    private readonly eventMapper;
+    private readonly getSocket;
+    private readonly getStore;
+    private readonly onRetryReceipt?;
+    private readonly pendingIQs;
+    private readonly retryReceipts;
+    private readonly maxRetryReceiptsPerMessage;
+    constructor(eventMapper: EventMapper, getSocket: () => FacebookE2EESocket | null, getStore: () => DeviceStore | null, onRetryReceipt?: RetryReceiptHandler | undefined);
+    handleEncryptedMessage(node: Node, selfUserId: string, e2eeClient: E2EEClient): Promise<void>;
+    private parseMessengerJid;
+    private sameMessengerDevice;
+    private sameMessengerUser;
+    private maybeSendRetryReceipt;
+    private sendRetryReceipt;
+    private buildRetryKeysNode;
+    private encodeDummyDeviceIdentity;
+    private encodeSignalKeyNode;
+    handleReceipt(node: Node): Promise<void>;
+    handleNotification(node: Node): Promise<void>;
+    private handleEncryptNotification;
+    private chatJidFromTransport;
+    private emitTransportApplication;
+    handleIQ(node: Node): void;
+    handleIB(node: Node): void;
+    getMediaUploadConfig(): Promise<MediaUploadConfig>;
+    getServerPreKeyCount(): Promise<number>;
+    getGroupParticipants(groupJid: string): Promise<string[]>;
+    getDeviceList(userJids: string[]): Promise<string[]>;
+    getPreKeyBundle(jid: string): Promise<RawPreKeyBundle>;
+    uploadPreKeys(count: number): Promise<void>;
+    sendAck(node: Node): void;
+    private sendCleanIQ;
+    private normalizeE2EEMessage;
+}
+export {};
+//# sourceMappingURL=e2ee-handler.d.ts.map

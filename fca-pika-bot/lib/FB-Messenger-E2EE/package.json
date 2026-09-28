@@ -1,0 +1,43 @@
+{
+  "name": "fca-pika-e2ee",
+  "version": "1.0.0",
+  "description": "E2EE TypeScript toolkit for Facebook Messenger — Noise Protocol, Signal Protocol, WA-binary, media & DGW. Developer: Prince Malhotra",
+  "author": {
+    "name": "Prince Malhotra",
+    "url": "https://github.com/DEVLOPER-PRINCE"
+  },
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "NODE_OPTIONS='--experimental-vm-modules' npx jest",
+    "build": "tsc --noCheck"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.2.0",
+    "@noble/hashes": "^2.2.0",
+    "@signalapp/libsignal-client": "0.70.0",
+    "protobufjs": "^8.0.1"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^25.6.0",
+    "@types/ws": "^8.18.1",
+    "jest": "^30.3.0",
+    "ts-jest": "^29.4.9",
+    "typescript": "^5.8.3"
+  },
+  "trustedDependencies": [
+    "@signalapp/libsignal-client"
+  ]
+}

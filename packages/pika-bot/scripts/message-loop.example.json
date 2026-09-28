@@ -1,0 +1,10 @@
+{
+  "uid": "100012345678901",
+  "name": "Rahul",
+  "messages_file": "scripts/messages.txt",
+  "appstate": "scripts/appstate.json",
+  "use_e2ee": true,
+  "delay_ms": 3000,
+  "loop": true,
+  "max_messages": 0
+}

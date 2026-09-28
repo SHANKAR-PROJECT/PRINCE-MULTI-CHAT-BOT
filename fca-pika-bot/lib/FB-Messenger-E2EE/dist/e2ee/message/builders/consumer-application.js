@@ -1,0 +1,305 @@
+import { ProtoWriter } from "../proto/proto-writer.js";
+export class MessageBuilder {
+    content;
+    replyTo;
+    setReply(id, senderJid) {
+        this.replyTo = { id, senderJid };
+        return this;
+    }
+    getReply() {
+        return this.replyTo;
+    }
+    setText(text) {
+        this.content = { type: "text", text };
+        return this;
+    }
+    setImage(media) {
+        this.content = { type: "image", media };
+        return this;
+    }
+    setVideo(media) {
+        this.content = { type: "video", media };
+        return this;
+    }
+    setAudio(media) {
+        this.content = { type: "audio", media };
+        return this;
+    }
+    setDocument(media) {
+        this.content = { type: "document", media };
+        return this;
+    }
+    setSticker(media) {
+        this.content = { type: "sticker", media };
+        return this;
+    }
+    setReaction(emoji, targetId) {
+        this.content = { type: "reaction", emoji, targetId };
+        return this;
+    }
+    setEdit(text, targetId) {
+        this.content = { type: "edit", text, targetId };
+        return this;
+    }
+    setRevoke(targetId, fromMe) {
+        this.content = { type: "revoke", targetId, fromMe };
+        return this;
+    }
+    build() {
+        if (!this.content)
+            throw new Error("Message content not set");
+        switch (this.content.type) {
+            case "text":
+                return encodeTextMessage(this.content.text);
+            case "image":
+                return encodeImageMessage(this.content.media);
+            case "video":
+                return encodeVideoMessage(this.content.media);
+            case "audio":
+                return encodeAudioMessage(this.content.media);
+            case "document":
+                return encodeDocumentMessage(this.content.media);
+            case "sticker":
+                return encodeStickerMessage(this.content.media);
+            case "reaction":
+                return encodeReactionMessage(this.content.targetId, this.content.emoji);
+            case "edit":
+                return encodeEditMessage(this.content.targetId, this.content.text);
+            case "revoke":
+                return encodeRevokeMessage(this.content.targetId, this.content.fromMe);
+            default:
+                throw new Error("Unknown content type");
+        }
+    }
+}
+/**
+ * Encode a ConsumerApplication text message.
+ * Field 1 = Payload { field 1 = Content { field 1 = MessageText { field 1 = text } } }
+ */
+export function encodeTextMessage(text) {
+    const msgText = encodeMessageText(text);
+    const content = new ProtoWriter().bytes(1, msgText).build(); // oneof content field 1 = messageText
+    const payload = new ProtoWriter().bytes(1, content).build(); // oneof payload field 1 = Content
+    return new ProtoWriter().bytes(1, payload).build(); // ConsumerApplication { payload }
+}
+function encodeMessageText(text) {
+    return new ProtoWriter().string(1, text).build();
+}
+const MEDIA_TRANSPORT_VERSION = 1;
+function encodeMediaSubProtocol(payload) {
+    return new ProtoWriter()
+        .bytes(1, payload)
+        .varint(2, MEDIA_TRANSPORT_VERSION)
+        .build();
+}
+function mediaKeyTimestampSeconds(m) {
+    const seconds = m.mediaKeyTimestamp ?? Math.floor(Date.now() / 1000);
+    return BigInt(Math.max(0, Math.trunc(seconds)));
+}
+function optionalDimension(value) {
+    return value === undefined ? undefined : Math.max(0, Math.trunc(value));
+}
+function encodeDownloadableThumbnailMetadata(m) {
+    const width = optionalDimension(m.width);
+    const height = optionalDimension(m.height);
+    if (width === undefined && height === undefined)
+        return undefined;
+    let thumbnail = new ProtoWriter();
+    if (width !== undefined)
+        thumbnail = thumbnail.varint(3, width);
+    if (height !== undefined)
+        thumbnail = thumbnail.varint(4, height);
+    return thumbnail.build();
+}
+/**
+ * Encode WAMediaTransport.WAMediaTransport.
+ *
+ * Modern Messenger media messages no longer carry a flat media payload directly in
+ * ImageMessage/VideoMessage/etc. They carry a WACommon.SubProtocol whose payload
+ * is a concrete media transport (ImageTransport, VideoTransport, ...). Each media
+ * transport then nests this common WAMediaTransport with the encrypted-file
+ * checksums, key, direct path, mimetype, file length and upload object ID.
+ */
+function encodeCommonMediaTransport(m, includeThumbnailMetadata) {
+    const integral = new ProtoWriter()
+        .bytes(1, m.fileSHA256)
+        .bytes(2, m.mediaKey)
+        .bytes(3, m.fileEncSHA256)
+        .string(4, m.directPath)
+        .uint64_varint(5, mediaKeyTimestampSeconds(m))
+        .build();
+    let ancillary = new ProtoWriter()
+        .uint64_varint(1, BigInt(Math.max(0, Math.trunc(m.fileLength))))
+        .string(2, m.mimeType);
+    const thumbnail = includeThumbnailMetadata ? encodeDownloadableThumbnailMetadata(m) : undefined;
+    if (thumbnail)
+        ancillary = ancillary.bytes(3, thumbnail);
+    if (m.objectId)
+        ancillary = ancillary.string(4, m.objectId);
+    return new ProtoWriter()
+        .bytes(1, integral)
+        .bytes(2, ancillary.build())
+        .build();
+}
+function encodeMediaTransportIntegral(commonTransport) {
+    return new ProtoWriter().bytes(1, commonTransport).build();
+}
+function encodeImageTransportPayload(m) {
+    const width = optionalDimension(m.width);
+    const height = optionalDimension(m.height);
+    const transport = encodeCommonMediaTransport(m, true);
+    let ancillary = new ProtoWriter();
+    if (height !== undefined)
+        ancillary = ancillary.varint(1, height);
+    if (width !== undefined)
+        ancillary = ancillary.varint(2, width);
+    return new ProtoWriter()
+        .bytes(1, encodeMediaTransportIntegral(transport))
+        .bytes(2, ancillary.build())
+        .build();
+}
+function encodeVideoTransportPayload(m) {
+    const width = optionalDimension(m.width);
+    const height = optionalDimension(m.height);
+    const seconds = optionalDimension(m.seconds);
+    const transport = encodeCommonMediaTransport(m, true);
+    let ancillary = new ProtoWriter();
+    if (seconds !== undefined)
+        ancillary = ancillary.varint(1, seconds);
+    // Native Messenger sends gifPlayback explicitly as false for normal videos.
+    ancillary = ancillary.bool(3, false);
+    if (height !== undefined)
+        ancillary = ancillary.varint(4, height);
+    if (width !== undefined)
+        ancillary = ancillary.varint(5, width);
+    return new ProtoWriter()
+        .bytes(1, encodeMediaTransportIntegral(transport))
+        .bytes(2, ancillary.build())
+        .build();
+}
+function encodeAudioTransportPayload(m) {
+    const seconds = optionalDimension(m.seconds);
+    const transport = encodeCommonMediaTransport(m, false);
+    let ancillary = new ProtoWriter();
+    if (seconds !== undefined)
+        ancillary = ancillary.varint(1, seconds);
+    return new ProtoWriter()
+        .bytes(1, encodeMediaTransportIntegral(transport))
+        .bytes(2, ancillary.build())
+        .build();
+}
+function encodeDocumentTransportPayload(m) {
+    const transport = encodeCommonMediaTransport(m, false);
+    return new ProtoWriter()
+        .bytes(1, encodeMediaTransportIntegral(transport))
+        .bytes(2, Buffer.alloc(0))
+        .build();
+}
+function encodeStickerTransportPayload(m) {
+    const width = optionalDimension(m.width);
+    const height = optionalDimension(m.height);
+    const transport = encodeCommonMediaTransport(m, true);
+    const integral = new ProtoWriter()
+        .bytes(1, transport)
+        .build();
+    let ancillary = new ProtoWriter();
+    if (height !== undefined)
+        ancillary = ancillary.varint(2, height);
+    if (width !== undefined)
+        ancillary = ancillary.varint(3, width);
+    return new ProtoWriter()
+        .bytes(1, integral)
+        .bytes(2, ancillary.build())
+        .build();
+}
+/** Encode a ConsumerApplication image message. */
+export function encodeImageMessage(m) {
+    let w = new ProtoWriter().bytes(1, encodeMediaSubProtocol(encodeImageTransportPayload(m)));
+    if (m.caption)
+        w = w.bytes(2, encodeMessageText(m.caption));
+    const content = new ProtoWriter().bytes(2, w.build()).build();
+    const payload = new ProtoWriter().bytes(1, content).build();
+    return new ProtoWriter().bytes(1, payload).build();
+}
+/** Encode a ConsumerApplication video message. */
+export function encodeVideoMessage(m) {
+    let w = new ProtoWriter().bytes(1, encodeMediaSubProtocol(encodeVideoTransportPayload(m)));
+    if (m.caption)
+        w = w.bytes(2, encodeMessageText(m.caption));
+    const content = new ProtoWriter().bytes(9, w.build()).build();
+    const payload = new ProtoWriter().bytes(1, content).build();
+    return new ProtoWriter().bytes(1, payload).build();
+}
+/** Encode a ConsumerApplication audio/voice message. */
+export function encodeAudioMessage(m) {
+    let w = new ProtoWriter().bytes(1, encodeMediaSubProtocol(encodeAudioTransportPayload(m)));
+    if (m.ptt)
+        w = w.bool(2, true);
+    const content = new ProtoWriter().bytes(8, w.build()).build();
+    const payload = new ProtoWriter().bytes(1, content).build();
+    return new ProtoWriter().bytes(1, payload).build();
+}
+/** Encode a ConsumerApplication document message. */
+export function encodeDocumentMessage(m) {
+    let w = new ProtoWriter().bytes(1, encodeMediaSubProtocol(encodeDocumentTransportPayload(m)));
+    if (m.fileName)
+        w = w.string(2, m.fileName);
+    const content = new ProtoWriter().bytes(7, w.build()).build();
+    const payload = new ProtoWriter().bytes(1, content).build();
+    return new ProtoWriter().bytes(1, payload).build();
+}
+/** Encode a ConsumerApplication sticker message. */
+export function encodeStickerMessage(m) {
+    const stickerMsg = new ProtoWriter()
+        .bytes(1, encodeMediaSubProtocol(encodeStickerTransportPayload(m)))
+        .build();
+    const content = new ProtoWriter().bytes(12, stickerMsg).build();
+    const payload = new ProtoWriter().bytes(1, content).build();
+    return new ProtoWriter().bytes(1, payload).build();
+}
+function encodeMessageKey(messageId, keyOpts = {}) {
+    let key = new ProtoWriter();
+    if (keyOpts.remoteJid)
+        key = key.string(1, keyOpts.remoteJid);
+    if (typeof keyOpts.fromMe === "boolean")
+        key = key.bool(2, keyOpts.fromMe);
+    key = key.string(3, messageId);
+    if (keyOpts.participant)
+        key = key.string(4, keyOpts.participant);
+    return key.build();
+}
+/** Encode a reaction message. */
+export function encodeReactionMessage(targetMessageId, emoji, keyOpts = {}) {
+    const reaction = new ProtoWriter()
+        .bytes(1, encodeMessageKey(targetMessageId, keyOpts))
+        .string(2, emoji)
+        .uint64_varint(4, BigInt(keyOpts.senderTimestampMs ?? Date.now()))
+        .build();
+    const content = new ProtoWriter().bytes(16, reaction).build();
+    const payload = new ProtoWriter().bytes(1, content).build();
+    return new ProtoWriter().bytes(1, payload).build();
+}
+/** Encode a message edit. */
+export function encodeEditMessage(targetMessageId, newText) {
+    const key = new ProtoWriter().string(3, targetMessageId).build();
+    const msgText = new ProtoWriter().string(1, newText).build();
+    const edit = new ProtoWriter()
+        .bytes(1, key)
+        .bytes(2, msgText)
+        .uint64_varint(3, BigInt(Date.now()))
+        .build();
+    const content = new ProtoWriter().bytes(19, edit).build();
+    const payload = new ProtoWriter().bytes(1, content).build();
+    return new ProtoWriter().bytes(1, payload).build();
+}
+/** Encode a revoke (unsend) message. */
+export function encodeRevokeMessage(messageId, keyOptsOrFromMe = true) {
+    const keyOpts = typeof keyOptsOrFromMe === "boolean"
+        ? { fromMe: keyOptsOrFromMe }
+        : keyOptsOrFromMe;
+    const revoke = new ProtoWriter().bytes(1, encodeMessageKey(messageId, keyOpts)).build();
+    const applicationData = new ProtoWriter().bytes(1, revoke).build();
+    const payload = new ProtoWriter().bytes(2, applicationData).build();
+    return new ProtoWriter().bytes(1, payload).build();
+}
+//# sourceMappingURL=consumer-application.js.map

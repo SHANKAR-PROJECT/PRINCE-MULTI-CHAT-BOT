@@ -1,0 +1,70 @@
+import { encodeNode, marshal } from "./encoder.js";
+const UNIFIED_OFFSET_MS = 3 * 24 * 60 * 60 * 1000;
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+export function buildUnifiedSessionId(nowMs = Date.now(), serverOffsetMs = 0) {
+    const unifiedTs = nowMs + serverOffsetMs + UNIFIED_OFFSET_MS;
+    return String(unifiedTs % WEEK_MS);
+}
+export function encodePresenceAvailable(passive) {
+    const attrs = { type: "available" };
+    if (passive !== undefined)
+        attrs.passive = passive;
+    return marshal(encodeNode("presence", attrs));
+}
+export function encodePrimingNode(sessionId) {
+    const unifiedSession = encodeNode("unified_session", { id: sessionId });
+    const offlineNode = encodeNode("offline", {});
+    const accountSync = encodeNode("dirty", { type: "account_sync" });
+    return marshal(encodeNode("ib", {}, [unifiedSession, offlineNode, accountSync]));
+}
+export function encodeKeepAlive(id) {
+    return marshal(encodeNode("iq", {
+        id: id,
+        to: "s.whatsapp.net",
+        type: "get",
+        xmlns: "w:p",
+    }));
+}
+export function encodeSetPassive(id, passive) {
+    return marshal(encodeNode("iq", {
+        id: id,
+        to: "s.whatsapp.net",
+        type: "set",
+        xmlns: "passive",
+    }, [
+        encodeNode(passive ? "passive" : "active", {})
+    ]));
+}
+export function encodeIQ(attrs, children) {
+    return marshal(encodeNode("iq", attrs, children));
+}
+export function encodePreKeyUpload(registrationId, identityPub, signedPreKey, preKeys) {
+    const regBuf = Buffer.alloc(4);
+    regBuf.writeUInt32BE(registrationId);
+    const children = [
+        encodeNode("registration", {}, regBuf),
+        encodeNode("type", {}, Buffer.from([0x05])),
+        encodeNode("identity", {}, identityPub),
+        encodeNode("list", {}, preKeys.map(pk => encodePreKeyNode(pk, "key"))),
+        encodePreKeyNode(signedPreKey, "skey")
+    ];
+    return encodeIQ({
+        id: `pk-${Date.now()}`,
+        to: "s.whatsapp.net",
+        type: "set",
+        xmlns: "encrypt",
+    }, children);
+}
+function encodePreKeyNode(pk, tag) {
+    const idBuf = Buffer.alloc(4);
+    idBuf.writeUInt32BE(pk.id);
+    const children = [
+        encodeNode("id", {}, idBuf.subarray(1)), // 3-byte ID
+        encodeNode("value", {}, pk.pubKey)
+    ];
+    if (pk.signature) {
+        children.push(encodeNode("signature", {}, pk.signature));
+    }
+    return encodeNode(tag, {}, children);
+}
+//# sourceMappingURL=stanzas.js.map

@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: pika-bot
+    env: node
+    # Force install ALL deps (including devDependencies like tsc, tsc-alias, @types/node)
+    # then compile the Go E2EE bridge binary, then build the Node/TypeScript app.
+    buildCommand: bash build-render.sh
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_TYPE
+        value: mongodb
+      - key: VITE_EMAIL_SERVICES_ENABLE
+        value: "false"
+      # MongoDB connection — set all three in Render dashboard → Environment
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGO_DATABASE_NAME
+        sync: false
+      - key: MONGO_PASSWORD
+        sync: false
+      # BETTER_AUTH_URL: set this to your Render service URL after first deploy
+      # e.g. https://pika-bot.onrender.com
+      - key: BETTER_AUTH_URL
+        sync: false
+      - key: BETTER_AUTH_SECRET
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: GOOGLE_API_KEY
+        sync: false

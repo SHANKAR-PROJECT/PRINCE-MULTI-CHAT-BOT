@@ -1,0 +1,6 @@
+Hello {name}! 👋
+Kya haal hai {name}?
+{name} bhai, kuch kaam hai?
+Oi {name}, jawab de!
+{name} soja bhai 😄
+Dekh {name}, message aaya!

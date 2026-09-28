@@ -1,0 +1,12 @@
+node_modules
+packages/*/node_modules
+packages/cat-bot/dist
+packages/cat-bot/build
+packages/database/dist
+packages/web/dist
+packages/cat-bot/bridge-e2ee/meta
+.git
+.agents
+attached_assets
+*.log
+.env

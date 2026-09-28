@@ -1,0 +1,174 @@
+/**
+ * E2EEService - extension point for end-to-end encrypted media operations.
+ *
+ * The JS/TS side of this bridge keeps E2EE media upload/download separate
+ * from the non-E2EE Messenger gateway. fca-unofficial speaks to the
+ * standard Messenger LightSpeed API (non-E2EE) only.
+ *
+ * This service therefore acts as a typed facade that:
+ *  1. Documents the contract (what operations are expected, their inputs/outputs).
+ *  2. Provides an extension point where a future native-addon or WASM layer
+ *     can be plugged in.
+ *  3. Exposes a guard so callers know E2EE is not yet connected.
+ *
+ * Concrete implementations can extend or replace this class.
+ */
+
+import type {
+  E2EEDownloadOptions,
+  E2EEDownloadResult,
+  E2EESendAudioOptions,
+  E2EESendDocumentOptions,
+  E2EESendImageOptions,
+  E2EESendStickerOptions,
+  E2EESendVideoOptions,
+  E2EEUploadResult,
+} from "../models/e2ee.js";
+import type { E2EEClient } from "../e2ee/application/e2ee-client.js";
+import type { MediaUploadConfig } from "../models/media.js";
+import { MediaType, type MediaTypeKey } from "../e2ee/media/media-crypto.js";
+
+export class E2EEService {
+  private _connected = false;
+  private e2eeClient?: E2EEClient;
+  private uploadConfig?: MediaUploadConfig;
+
+  public setProvider(client: E2EEClient, uploadConfig: MediaUploadConfig): void {
+    this.e2eeClient = client;
+    this.uploadConfig = uploadConfig;
+    this._connected = true;
+  }
+
+  public get isConnected(): boolean {
+    return this._connected;
+  }
+
+  /** Called by an external E2EE provider when it establishes a connection. */
+  public markConnected(): void {
+    this._connected = true;
+  }
+
+  /** Called when the E2EE connection drops. */
+  public markDisconnected(): void {
+    this._connected = false;
+  }
+
+  public ensureEnabled(): void {
+    if (!this._connected || !this.e2eeClient) {
+      throw new Error("E2EE provider not connected");
+    }
+  }
+
+  public getClient(): E2EEClient {
+    this.ensureEnabled();
+    return this.e2eeClient!;
+  }
+
+  // Typed implementations wrapping E2EEClient
+
+  /** Send an E2EE image. Requires a concrete provider implementation. */
+  public async sendImage(opts: E2EESendImageOptions): Promise<E2EEUploadResult> {
+    this.ensureEnabled();
+    await this.e2eeClient!.encryptAndUploadMedia(
+      this.uploadConfig!,
+      opts.data,
+      "image",
+      opts.mimeType || "image/jpeg"
+    );
+    // TODO: Send ConsumerApplication protobuf via Transport
+    return {
+      messageId: "mock-id",
+      timestampMs: Date.now()
+    };
+  }
+
+  /** Send an E2EE video. */
+  public async sendVideo(opts: E2EESendVideoOptions): Promise<E2EEUploadResult> {
+    this.ensureEnabled();
+    await this.e2eeClient!.encryptAndUploadMedia(
+      this.uploadConfig!,
+      opts.data,
+      "video",
+      opts.mimeType || "video/mp4"
+    );
+    return { messageId: "mock-id", timestampMs: Date.now() };
+  }
+
+  /** Send an E2EE audio/voice message. */
+  public async sendAudio(opts: E2EESendAudioOptions): Promise<E2EEUploadResult> {
+    this.ensureEnabled();
+    await this.e2eeClient!.encryptAndUploadMedia(
+      this.uploadConfig!,
+      opts.data,
+      "audio",
+      opts.mimeType || "audio/ogg; codecs=opus"
+    );
+    return { messageId: "mock-id", timestampMs: Date.now() };
+  }
+
+  /** Send an E2EE document/file. */
+  public async sendDocument(opts: E2EESendDocumentOptions): Promise<E2EEUploadResult> {
+    this.ensureEnabled();
+    await this.e2eeClient!.encryptAndUploadMedia(
+      this.uploadConfig!,
+      opts.data,
+      "document",
+      opts.mimeType || "application/octet-stream"
+    );
+    return { messageId: "mock-id", timestampMs: Date.now() };
+  }
+
+  /** Send an E2EE sticker. */
+  public async sendSticker(opts: E2EESendStickerOptions): Promise<E2EEUploadResult> {
+    this.ensureEnabled();
+    await this.e2eeClient!.encryptAndUploadMedia(
+      this.uploadConfig!,
+      opts.data,
+      "image",
+      opts.mimeType || "image/webp"
+    );
+    return { messageId: "mock-id", timestampMs: Date.now() };
+  }
+
+  /** Download E2EE media by decrypting it with the provided keys. */
+  public async downloadMedia(opts: E2EEDownloadOptions): Promise<E2EEDownloadResult> {
+    this.ensureEnabled();
+    // Fetch encrypted payload from CDN
+    const resp = await fetch(opts.directPath);
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch media from CDN: ${resp.status}`);
+    }
+    const encryptedData = Buffer.from(await resp.arrayBuffer());
+
+    // Determine MediaTypeKey
+    let type: MediaTypeKey;
+    switch (opts.mediaType) {
+      case "image": type = "image"; break;
+      case "video": type = "video"; break;
+      case "audio": type = "audio"; break;
+      case "voice": type = "audio"; break;
+      case "document": type = "document"; break;
+      case "sticker": type = "image"; break; // stickers use IMAGE crypto
+      default: type = "document"; break;
+    }
+
+    // Decrypt
+    const mediaKey = Buffer.from(opts.mediaKey, "base64");
+    const fileSHA256 = Buffer.from(opts.mediaSha256, "base64");
+    const fileEncSHA256 = opts.mediaEncSha256 ? Buffer.from(opts.mediaEncSha256, "base64") : undefined;
+
+    const decrypted = this.e2eeClient!.decryptMedia({
+      data: encryptedData,
+      mediaKey,
+      type: type,
+      fileSHA256,
+      fileEncSHA256
+    });
+
+    return {
+      data: decrypted,
+      mimeType: opts.mimeType || "application/octet-stream",
+      fileSize: decrypted.length
+    };
+  }
+}

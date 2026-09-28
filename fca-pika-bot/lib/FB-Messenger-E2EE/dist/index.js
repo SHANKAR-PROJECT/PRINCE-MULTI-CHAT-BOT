@@ -1,0 +1,26 @@
+import { EventEmitter } from "node:events";
+import { logger } from "./utils/logger.js";
+export { FBClient } from "./core/client.js";
+export { E2EEService } from "./services/e2ee.service.js";
+/**
+ * Factory that gives the consumer control over the FME logger.
+ *
+ * When emitLogger is true, all internal library log output (from every module
+ * that imports utils/logger.js) is routed through the returned fmeLogger
+ * EventEmitter instead of console. Mirrors the fcaInstance pattern from
+ * fca-unofficial so a bot using both libraries can pipe all logs into one sink.
+ *
+ * Events emitted on fmeLogger:
+ *   "info"  — informational messages
+ *   "warn"  — non-fatal warnings
+ *   "error" — error messages
+ *   "debug" — debug-level messages (only when process.env.DEBUG is set)
+ *   "log"   — catch-all: every message regardless of level, as { level, message }
+ */
+export function fmeInstance({ emitLogger = false } = {}) {
+    const fmeLogger = new EventEmitter();
+    if (emitLogger)
+        logger.setEmitter(fmeLogger);
+    return { fmeLogger };
+}
+//# sourceMappingURL=index.js.map

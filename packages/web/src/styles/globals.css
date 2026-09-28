@@ -1,0 +1,43 @@
+/**
+ * Global Styles Entry Point
+ *
+ * @import statements MUST come before @tailwind directives (CSS spec).
+ * Tailwind v3 + Vite processes each file independently via PostCSS,
+ * so @layer base / @layer utilities must NOT appear in partial files —
+ * only in this entry point where @tailwind base/utilities are declared.
+ *
+ * WCAG 2.1 AA Compliant
+ */
+
+/* -----------------------------------------------------------
+  1. Theme Color Variables
+  ----------------------------------------------------------- */
+@import './theme/light.css';
+@import './theme/dark.css';
+
+/* -----------------------------------------------------------
+  2. Design Token Variables
+  ----------------------------------------------------------- */
+@import './tokens.css';
+
+/* -----------------------------------------------------------
+  3. Base styles (no @layer wrapper — declared below)
+  ----------------------------------------------------------- */
+@import './base.css';
+
+/* -----------------------------------------------------------
+  4. Utility classes (no @layer wrapper — declared below)
+  ----------------------------------------------------------- */
+@import './utilities.css';
+
+/* -----------------------------------------------------------
+  5. Keyframe Animations
+  ----------------------------------------------------------- */
+@import './animations.css';
+
+/* -----------------------------------------------------------
+  Tailwind Directives — must come after @import statements
+  ----------------------------------------------------------- */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

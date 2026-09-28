@@ -1,0 +1,94 @@
+{
+  "name": "fca-pika-bot",
+  "version": "1.0.0",
+  "description": "The most powerful & advanced Facebook Chat API for Node.js — Multi-platform, E2EE, MQTT, Webhooks. Developer: Prince Malhotra",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build:e2ee": "npm run build --prefix lib/FB-Messenger-E2EE",
+    "build": "npm run build:e2ee && tsc --noCheck",
+    "prepare": "npm run build",
+    "dev": "tsx watch src/index.ts"
+  },
+  "files": [
+    "dist/",
+    "lib/fca-unofficial/",
+    "lib/FB-Messenger-E2EE/dist/",
+    "lib/FB-Messenger-E2EE/package.json",
+    "README.md"
+  ],
+  "keywords": [
+    "facebook",
+    "messenger",
+    "chat",
+    "api",
+    "bot",
+    "fca",
+    "e2ee",
+    "unofficial",
+    "automation",
+    "facebook-api",
+    "facebook-messenger",
+    "chatbot",
+    "nodejs",
+    "prince-malhotra",
+    "pika-bot"
+  ],
+  "author": {
+    "name": "Prince Malhotra",
+    "url": "https://github.com/DEVLOPER-PRINCE"
+  },
+  "contributors": [
+    {
+      "name": "Prince Malhotra",
+      "url": "https://github.com/DEVLOPER-PRINCE"
+    }
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DEVLOPER-PRINCE/fca-pika-bot.git"
+  },
+  "bugs": {
+    "url": "https://github.com/DEVLOPER-PRINCE/fca-pika-bot/issues"
+  },
+  "homepage": "https://github.com/DEVLOPER-PRINCE/fca-pika-bot#readme",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "axios": "^1.13.5",
+    "axios-cookiejar-support": "^5.0.5",
+    "bluebird": "^3.7.2",
+    "chalk": "^4.1.2",
+    "cheerio": "^1.0.0-rc.10",
+    "duplexify": "^4.1.3",
+    "gradient-string": "^2.0.2",
+    "https-proxy-agent": "^4.0.0",
+    "mqtt": "^4.3.8",
+    "sequelize": "^6.37.6",
+    "totp-generator": "^1.0.0",
+    "ws": "^8.18.1",
+    "@noble/curves": "^2.2.0",
+    "@noble/hashes": "^2.2.0",
+    "@signalapp/libsignal-client": "0.70.0",
+    "protobufjs": "^8.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

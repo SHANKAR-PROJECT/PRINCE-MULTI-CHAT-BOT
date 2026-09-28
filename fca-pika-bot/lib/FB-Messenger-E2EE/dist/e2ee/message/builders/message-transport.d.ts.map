@@ -1,0 +1,1 @@
+{"version":3,"file":"message-transport.d.ts","sourceRoot":"","sources":["../../../../src/e2ee/message/builders/message-transport.ts"],"names":[],"mappings":"AACA,OAAO,KAAK,EAAE,uBAAuB,EAAE,MAAM,yBAAyB,CAAC;AAIvE,YAAY,EAAE,uBAAuB,EAAE,CAAC;AAKxC;;GAEG;AACH,wBAAgB,sBAAsB,CAAC,IAAI,EAAE,uBAAuB,GAAG,MAAM,CAyD5E"}

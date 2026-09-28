@@ -1,0 +1,15 @@
+node_modules
+package-lock.json
+
+# Auto-generated secrets file (created by scripts/setup.sh on first run)
+# Never commit this — it contains generated secrets specific to your instance
+.env
+
+# WhatsApp Baileys credentials, identity keys, and session state
+# These are private account-access material and must never enter Git history.
+packages/pika-bot/data/whatsapp-auth/
+
+# Go bridge — compiled binary (platform-specific, rebuilt via `go build`)
+packages/cat-bot/build/fbchat-bridge-e2ee
+# Go module cache inside bridge source (downloaded by go mod tidy)
+packages/cat-bot/bridge-e2ee/meta/

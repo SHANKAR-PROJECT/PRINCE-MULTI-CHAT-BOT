@@ -1,0 +1,58 @@
+diff --git a/node_modules/@johnlester-0369/fb-messenger-e2ee/dist/controllers/client.controller.js b/node_modules/@johnlester-0369/fb-messenger-e2ee/dist/controllers/client.controller.js
+index 70bf10d..310baff 100644
+--- a/node_modules/@johnlester-0369/fb-messenger-e2ee/dist/controllers/client.controller.js
++++ b/node_modules/@johnlester-0369/fb-messenger-e2ee/dist/controllers/client.controller.js
+@@ -393,6 +393,9 @@ export class ClientController {
+             frankingTag: result.frankingTag,
+             createdAtMs: timestampMs,
+         });
++        if (deviceJids.length > 0 && participantNodes.length === 0) {
++            throw new Error("E2EE DM send failed: all device encryptions failed (sessions may be stale) — reconnect and retry");
++        }
+         logger.info("ClientController", `E2EE DM message sent to ${toJid} with ${participantNodes.length} devices`);
+         return { messageId, timestampMs };
+     }
+diff --git a/node_modules/@johnlester-0369/fb-messenger-e2ee/dist/controllers/e2ee-handler.js b/node_modules/@johnlester-0369/fb-messenger-e2ee/dist/controllers/e2ee-handler.js
+index 3bf706e..7ef9ae4 100644
+--- a/node_modules/@johnlester-0369/fb-messenger-e2ee/dist/controllers/e2ee-handler.js
++++ b/node_modules/@johnlester-0369/fb-messenger-e2ee/dist/controllers/e2ee-handler.js
+@@ -576,12 +576,14 @@ export class E2EEHandler {
+         const keyNode = findTag(res, "key");
+         if (!userNode)
+             throw new Error(`Missing user node in prekey bundle for ${jid}`);
+-        if (!keyNode)
+-            throw new Error(`Missing key node in prekey bundle for ${jid}`);
++        // keyNode is optional — when a device has exhausted its one-time prekeys the
++        // server omits the <key> element.  Signal protocol allows establishing a session
++        // using only the signed prekey (X3DH without OPK).  Do NOT throw here; the
++        // hasPreKey guard below will set preKey: undefined and libsignal handles it.
+         const registration = findTag(userNode, "registration")?.content;
+         const identity = findTag(userNode, "identity")?.content;
+         const skey = findTag(userNode, "skey");
+-        const key = findTag(keyNode, "key") || keyNode; // Could be the key node itself or have a nested key
++        const key = keyNode ? (findTag(keyNode, "key") || keyNode) : null; // null when OPKs exhausted
+         if (!registration || !identity || !skey)
+             throw new Error(`Missing required prekey components for ${jid}`);
+         const requireBuffer = (value, field) => {
+diff --git a/node_modules/@johnlester-0369/fb-messenger-e2ee/src/controllers/e2ee-handler.ts b/node_modules/@johnlester-0369/fb-messenger-e2ee/src/controllers/e2ee-handler.ts
+index 7db0ef3..dc92647 100644
+--- a/node_modules/@johnlester-0369/fb-messenger-e2ee/src/controllers/e2ee-handler.ts
++++ b/node_modules/@johnlester-0369/fb-messenger-e2ee/src/controllers/e2ee-handler.ts
+@@ -660,12 +660,15 @@ export class E2EEHandler {
+     const keyNode = findTag(res, "key");
+ 
+     if (!userNode) throw new Error(`Missing user node in prekey bundle for ${jid}`);
+-    if (!keyNode) throw new Error(`Missing key node in prekey bundle for ${jid}`);
++    // keyNode is optional — when a device has exhausted its one-time prekeys the
++    // server omits the <key> element.  Signal protocol allows establishing a session
++    // using only the signed prekey (X3DH without OPK).  Do NOT throw here; the
++    // hasPreKey guard below will set preKey: undefined and libsignal handles it.
+ 
+     const registration = findTag(userNode, "registration")?.content;
+     const identity = findTag(userNode, "identity")?.content;
+     const skey = findTag(userNode, "skey");
+-    const key = findTag(keyNode, "key") || keyNode; // Could be the key node itself or have a nested key
++    const key = keyNode ? (findTag(keyNode, "key") || keyNode) : null; // null when OPKs exhausted
+ 
+     if (!registration || !identity || !skey) throw new Error(`Missing required prekey components for ${jid}`);
+ 

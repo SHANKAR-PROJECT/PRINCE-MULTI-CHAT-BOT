@@ -1,0 +1,94 @@
+{
+  "name": "fca-prince",
+  "version": "1.0.0",
+  "description": "The most advanced & powerful Facebook Chat API for Node.js — Multi-session, MQTT, Webhooks, Group Support. Developer: Prince Malhotra",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "require": "./index.js",
+      "default": "./index.js",
+      "types": "./index.d.ts"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "banner.js",
+    "module/",
+    "func/",
+    "src/",
+    "DOCS.md",
+    "README.md",
+    "LICENSE-MIT",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "mocha",
+    "lint": "eslint ."
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DEVLOPER-PRINCE/fca-prince.git"
+  },
+  "keywords": [
+    "facebook",
+    "chat",
+    "api",
+    "messenger",
+    "bot",
+    "fca-prince",
+    "unofficial",
+    "automation",
+    "facebook-api",
+    "facebook-chat",
+    "facebook-messenger",
+    "chatbot",
+    "nodejs",
+    "prince-malhotra",
+    "fca",
+    "mqtt",
+    "multi-session",
+    "advanced"
+  ],
+  "author": {
+    "name": "Prince Malhotra",
+    "url": "https://github.com/DEVLOPER-PRINCE"
+  },
+  "contributors": [
+    {
+      "name": "Prince Malhotra",
+      "url": "https://github.com/DEVLOPER-PRINCE"
+    }
+  ],
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/DEVLOPER-PRINCE/fca-prince/issues"
+  },
+  "homepage": "https://github.com/DEVLOPER-PRINCE/fca-prince#readme",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "axios": "^1.13.5",
+    "axios-cookiejar-support": "^5.0.5",
+    "bluebird": "^3.7.2",
+    "chalk": "^4.1.2",
+    "cheerio": "^1.0.0-rc.10",
+    "duplexify": "^4.1.3",
+    "gradient-string": "^2.0.2",
+    "https-proxy-agent": "^4.0.0",
+    "mqtt": "^4.3.8",
+    "sequelize": "^6.37.6",
+    "totp-generator": "^1.0.0",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "eslint": "^8.50.0",
+    "mocha": "^10.2.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

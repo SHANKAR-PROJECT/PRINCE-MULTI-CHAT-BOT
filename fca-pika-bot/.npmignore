@@ -1,0 +1,16 @@
+src/
+node_modules/
+lib/fca-unofficial/node_modules/
+lib/FB-Messenger-E2EE/node_modules/
+lib/FB-Messenger-E2EE/src/
+lib/FB-Messenger-E2EE/tests/
+lib/FB-Messenger-E2EE/proto/
+lib/FB-Messenger-E2EE/tsconfig*.json
+lib/FB-Messenger-E2EE/jest.config.ts
+lib/FB-Messenger-E2EE/bun.lock
+lib/FB-Messenger-E2EE/package-lock.json
+lib/FB-Messenger-E2EE/examples/
+tsconfig.json
+package-lock.json
+*.log
+.DS_Store

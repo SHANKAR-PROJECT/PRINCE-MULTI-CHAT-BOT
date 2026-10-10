@@ -20,7 +20,7 @@
  *   Retry-After            — seconds until the client may retry (429 only)
  */
 
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -31,6 +31,8 @@ export interface RateLimitOptions {
   max: number;
   /** Response body error text when the limit is exceeded. */
   message?: string;
+  /** Optional authenticated/read-only paths that should not consume the shared budget. */
+  skip?: (req: Request) => boolean;
 }
 
 interface WindowRecord {
@@ -48,7 +50,7 @@ interface WindowRecord {
  * when `app.set('trust proxy', 1)` is active (set in server/app.ts).
  */
 export function createRateLimiter(options: RateLimitOptions): RequestHandler {
-  const { windowMs, max } = options;
+  const { windowMs, max, skip } = options;
   const message = options.message ?? 'Too Many Requests';
 
   // IP → current window record. Entries are reset lazily on the first request
@@ -69,6 +71,11 @@ export function createRateLimiter(options: RateLimitOptions): RequestHandler {
   cleanupTimer.unref();
 
   return (req, res, next): void => {
+    if (skip?.(req)) {
+      next();
+      return;
+    }
+
     // `req.ip` can be undefined when trust proxy is misconfigured; fall back
     // to the raw socket address so rate limiting never silently no-ops.
     const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
@@ -122,6 +129,11 @@ export function createRateLimiter(options: RateLimitOptions): RequestHandler {
 export const REST_LIMIT = createRateLimiter({
   windowMs: 60_000,
   max: 120,
+  // The dashboard polls this authenticated status endpoint while WhatsApp is
+  // linking. Don't let those read-only polls starve the user's pairing-code POST.
+  skip: (req) =>
+    req.method === 'GET' &&
+    /\/bots\/[^/]+\/whatsapp-auth(?:\?|$)/.test(req.originalUrl),
 });
 
 /**

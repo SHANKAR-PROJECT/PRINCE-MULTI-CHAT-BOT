@@ -142,14 +142,14 @@ export default function BotSettingsPage() {
         setWhatsappAuth(auth)
         setWhatsappLinkError(null)
         if (!['linked', 'logged-out', 'error'].includes(auth.status)) {
-          timer = window.setTimeout(() => void poll(), 1500)
+          timer = window.setTimeout(() => void poll(), 3000)
         }
       } catch (pollError) {
         if (cancelled) return
         setWhatsappLinkError(
           pollError instanceof Error ? pollError.message : 'Could not load WhatsApp QR',
         )
-        timer = window.setTimeout(() => void poll(), 2500)
+        timer = window.setTimeout(() => void poll(), 5000)
       }
     }
 

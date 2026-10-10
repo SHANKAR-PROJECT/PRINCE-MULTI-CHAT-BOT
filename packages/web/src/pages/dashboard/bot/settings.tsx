@@ -634,14 +634,21 @@ export default function BotSettingsPage() {
                 variant="filled"
                 color="primary"
                 onClick={() => void handleWhatsAppPairing()}
-                disabled={!isActive || !whatsappAuth?.attemptId || !whatsappPairingPhone.trim()}
+                disabled={
+                  !isActive ||
+                  !whatsappAuth?.attemptId ||
+                  whatsappAuth.status !== 'qr' ||
+                  !whatsappPairingPhone.trim()
+                }
                 isLoading={isRequestingPairing}
               >
                 Get Pairing Code
               </Button>
             </div>
-            {whatsappLinkError && (
-              <p className="text-body-sm text-error">{whatsappLinkError}</p>
+            {(whatsappLinkError || whatsappAuth?.error) && (
+              <p className="text-body-sm text-error">
+                {whatsappLinkError ?? whatsappAuth?.error}
+              </p>
             )}
           </div>
         </Card.Root>

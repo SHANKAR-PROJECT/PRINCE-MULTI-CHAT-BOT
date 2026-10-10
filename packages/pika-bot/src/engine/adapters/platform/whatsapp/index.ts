@@ -20,6 +20,7 @@ import {
   deleteWhatsAppAuthDirectory,
   ensureWhatsAppLoginAttempt,
   registerWhatsAppSocket,
+  unregisterWhatsAppSocket,
   updateWhatsAppAttempt,
 } from './auth-state.lib.js';
 import { useMongoWhatsAppAuthState } from './mongo-auth-state.lib.js';
@@ -629,6 +630,7 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
   let generation = 0;
   let reconnectTimer: NodeJS.Timeout | null = null;
   let pairingFallbackTimer: NodeJS.Timeout | null = null;
+  let pairingCodeHandler: ((phone: string) => Promise<string>) | null = null;
   let automaticPairingAttempted = false;
   let activeCommands = new Map<string, Record<string, unknown>>();
   const authDir = join(process.env['WHATSAPP_AUTH_DIR'] ?? 'data/whatsapp-auth', config.userId, config.sessionId);
@@ -644,6 +646,10 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
         if (pairingFallbackTimer) clearTimeout(pairingFallbackTimer);
         reconnectTimer = null;
         pairingFallbackTimer = null;
+        if (pairingCodeHandler) {
+          unregisterWhatsAppSocket(config.userId, config.sessionId, pairingCodeHandler);
+          pairingCodeHandler = null;
+        }
         socket?.ws?.close();
         socket = null;
       },
@@ -673,6 +679,9 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
           markOnlineOnConnect: false,
         });
         const activeSocket = socket;
+        const activePairingCodeHandler = (phone: string) => activeSocket.requestPairingCode(phone);
+        pairingCodeHandler = activePairingCodeHandler;
+        registerWhatsAppSocket(config.userId, config.sessionId, activePairingCodeHandler);
         runtime.socket = activeSocket;
         runtime.mode = await readWhatsAppMode(config.userId, config.sessionId);
         socket.ev.on('creds.update', saveCreds);
@@ -690,6 +699,8 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
             }
           }
           if (connection === 'open') {
+            unregisterWhatsAppSocket(config.userId, config.sessionId, activePairingCodeHandler);
+            if (pairingCodeHandler === activePairingCodeHandler) pairingCodeHandler = null;
             runtime.status = 'open';
             updateWhatsAppAttempt(config.userId, config.sessionId, { status: 'linked' });
             void resumePersistedWhatsAppConvo(config.userId, config.sessionId).catch((error: unknown) => {
@@ -699,6 +710,8 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
             });
           }
           if (connection === 'close') {
+            unregisterWhatsAppSocket(config.userId, config.sessionId, activePairingCodeHandler);
+            if (pairingCodeHandler === activePairingCodeHandler) pairingCodeHandler = null;
             runtime.status = 'closed';
             runtime.socket = null;
             // Keep the persisted running flag intact. A transient WhatsApp
@@ -715,7 +728,10 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
               return;
             }
             updateWhatsAppAttempt(config.userId, config.sessionId, {
+              status: 'waiting',
               error: `WhatsApp connection failed${code ? ` (code ${code})` : ''}; retrying…`,
+              qr: undefined,
+              pairingCode: undefined,
             });
             logger.warn('[whatsapp] Connection closed before linking', {
               code,
@@ -730,7 +746,6 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
             }
           }
         });
-        registerWhatsAppSocket(config.userId, config.sessionId, (phone) => activeSocket.requestPairingCode(phone));
         if (!state.creds.registered && config.phoneNumber && !automaticPairingAttempted) {
           pairingFallbackTimer = setTimeout(() => {
             pairingFallbackTimer = null;

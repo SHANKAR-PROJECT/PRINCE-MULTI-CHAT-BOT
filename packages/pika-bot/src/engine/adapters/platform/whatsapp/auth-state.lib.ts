@@ -5,6 +5,14 @@ import QRCode from 'qrcode';
 import { deleteMongoWhatsAppAuthState } from './mongo-auth-state.lib.js';
 
 const TTL_MS = 5 * 60_000;
+const PAIRING_REQUEST_TIMEOUT_MS = 15_000;
+
+export class WhatsAppPairingRequestTimeoutError extends Error {
+  constructor() {
+    super('WhatsApp pairing request timed out. Wait for the QR to refresh, then try again.');
+    this.name = 'WhatsAppPairingRequestTimeoutError';
+  }
+}
 
 export type WhatsAppAuthStatus = 'waiting' | 'qr' | 'pairing' | 'linked' | 'logged-out' | 'error';
 interface Attempt {
@@ -46,9 +54,13 @@ export function ensureWhatsAppLoginAttempt(userId: string, sessionId: string): A
 export function updateWhatsAppAttempt(
   userId: string,
   sessionId: string,
-  update: Partial<
-    Pick<Attempt, 'status' | 'error' | 'requestPairingCode' | 'pairingCode'>
-  > & { qr?: string },
+  update: {
+    status?: WhatsAppAuthStatus;
+    error?: string | undefined;
+    requestPairingCode?: Attempt['requestPairingCode'] | undefined;
+    pairingCode?: string | undefined;
+    qr?: string | undefined;
+  },
 ): void {
   const attempt = ensureWhatsAppLoginAttempt(userId, sessionId);
   if (update.status === 'waiting' && !('error' in update)) delete attempt.error;
@@ -67,7 +79,15 @@ export async function requestWhatsAppPairingCode(userId: string, sessionId: stri
   const attempt = getWhatsAppAttempt(userId, sessionId, id);
   if (!attempt?.requestPairingCode) throw new Error('WhatsApp session is not ready for pairing code');
   if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new Error('Phone number must be in E.164 format');
-  const code = await attempt.requestPairingCode(phone.replace(/\D/g, ''));
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const code = await Promise.race([
+    attempt.requestPairingCode(phone.replace(/\D/g, '')),
+    new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => reject(new WhatsAppPairingRequestTimeoutError()), PAIRING_REQUEST_TIMEOUT_MS);
+    }),
+  ]).finally(() => {
+    if (timeout) clearTimeout(timeout);
+  });
   attempt.pairingCode = code;
   attempt.status = 'pairing';
   attempt.expiresAt = Date.now() + TTL_MS;
@@ -76,6 +96,18 @@ export async function requestWhatsAppPairingCode(userId: string, sessionId: stri
 export function registerWhatsAppSocket(userId: string, sessionId: string, requestPairingCode: (phone: string) => Promise<string>): void {
   const attempt = ensureWhatsAppLoginAttempt(userId, sessionId);
   attempt.requestPairingCode = requestPairingCode;
+}
+export function unregisterWhatsAppSocket(
+  userId: string,
+  sessionId: string,
+  requestPairingCode: (phone: string) => Promise<string>,
+): void {
+  const id = bySession.get(sessionKey(userId, sessionId));
+  if (!id) return;
+  const attempt = attempts.get(id);
+  if (attempt?.requestPairingCode === requestPairingCode) {
+    delete attempt.requestPairingCode;
+  }
 }
 export function clearWhatsAppAuthState(userId: string, sessionId: string): void {
   const id = bySession.get(sessionKey(userId, sessionId));

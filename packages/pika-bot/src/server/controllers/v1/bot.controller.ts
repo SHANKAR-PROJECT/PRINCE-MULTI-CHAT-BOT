@@ -12,6 +12,7 @@ import {
   getWhatsAppAttempt,
   publicWhatsAppAttempt,
   requestWhatsAppPairingCode,
+  WhatsAppPairingRequestTimeoutError,
 } from '@/engine/adapters/platform/whatsapp/auth-state.lib.js';
 import {
   getWhatsAppInbox,
@@ -361,7 +362,9 @@ export class BotController {
       const code = await requestWhatsAppPairingCode(userId, sessionId, attemptId, String(req.body?.phoneNumber ?? ''));
       res.status(200).json({ pairingCode: code });
     } catch (error) {
-      res.status(400).json({ error: error instanceof Error ? error.message : 'Pairing code unavailable' });
+      res
+        .status(error instanceof WhatsAppPairingRequestTimeoutError ? 504 : 400)
+        .json({ error: error instanceof Error ? error.message : 'Pairing code unavailable' });
     }
   }
 

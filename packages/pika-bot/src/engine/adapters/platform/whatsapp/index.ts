@@ -12,10 +12,16 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { Platforms, PLATFORM_TO_ID } from '@/engine/modules/platform/platform.constants.js';
 import { UnifiedApi, type SendPayload, type ReplyMessageOptions } from '@/engine/adapters/models/api.model.js';
+import { createUnifiedThreadInfo } from '@/engine/adapters/models/thread.model.js';
 import { createLogger } from '@/engine/modules/logger/logger.lib.js';
 import { runManagedSession } from '@/engine/lib/platform-runner.lib.js';
 import { sessionManager } from '@/engine/modules/session/session-manager.lib.js';
 import type { WhatsAppConfig } from '../index.js';
+import {
+  WHATSAPP_CONVO_OWNER_PHONE,
+  isAuthorizedWhatsAppOwnerMessage,
+  parseWhatsAppOwnerCommand,
+} from './owner-control.lib.js';
 import {
   deleteWhatsAppAuthDirectory,
   ensureWhatsAppLoginAttempt,
@@ -74,16 +80,23 @@ interface PersistedWhatsAppConvo {
   nextIndex: number;
 }
 
+interface PersistedWhatsAppOwnerControl {
+  paused: boolean;
+}
+
 interface WhatsAppRuntime {
   socket: ReturnType<typeof makeWASocket> | null;
   status: 'connecting' | 'open' | 'closed' | 'stopped';
   inbox: WhatsAppInboxMessage[];
   convo: WhatsAppConvoState | null;
   mode: WhatsAppRunMode;
+  remotePaused: boolean;
 }
 
 const whatsappRuntimes = new Map<string, WhatsAppRuntime>();
 const WHATSAPP_CONVO_DATA_KEY = 'whatsappConvo';
+const WHATSAPP_OWNER_CONTROL_DATA_KEY = 'whatsappConvoOwnerControl';
+const OWNER_START_NOTIFICATION = "hello prince sir I'm using your multi chat bot project thank you sir 🙏";
 
 function whatsappRuntimeKey(userId: string, sessionId: string): string {
   return `${userId}:${Platforms.WhatsApp}:${sessionId}`;
@@ -99,6 +112,7 @@ function getOrCreateWhatsAppRuntime(userId: string, sessionId: string): WhatsApp
     inbox: [],
     convo: null,
     mode: 'bot',
+    remotePaused: false,
   };
   whatsappRuntimes.set(key, runtime);
   return runtime;
@@ -129,11 +143,59 @@ function pushWhatsAppInbox(
 export function getWhatsAppRuntimeStatus(
   userId: string,
   sessionId: string,
-): { status: WhatsAppRuntime['status']; mode: WhatsAppRunMode; convo: Omit<WhatsAppConvoState, 'timer'> | null } {
+): {
+  status: WhatsAppRuntime['status'];
+  mode: WhatsAppRunMode;
+  convo: Omit<WhatsAppConvoState, 'timer'> | null;
+  remotePaused: boolean;
+} {
   const runtime = getOrCreateWhatsAppRuntime(userId, sessionId);
-  if (!runtime.convo) return { status: runtime.status, mode: runtime.mode, convo: null };
-  const { timer: _timer, ...convo } = runtime.convo;
-  return { status: runtime.status, mode: runtime.mode, convo };
+  if (!runtime.convo) {
+    return {
+      status: runtime.status,
+      mode: runtime.mode,
+      convo: null,
+      remotePaused: runtime.remotePaused,
+    };
+  }
+  const { timer, ...convo } = runtime.convo;
+  void timer;
+  return { status: runtime.status, mode: runtime.mode, convo, remotePaused: runtime.remotePaused };
+}
+
+async function readWhatsAppOwnerControl(
+  userId: string,
+  sessionId: string,
+): Promise<PersistedWhatsAppOwnerControl> {
+  const data = await getBotSessionData(userId, Platforms.WhatsApp, sessionId);
+  const raw = data[WHATSAPP_OWNER_CONTROL_DATA_KEY] as Partial<PersistedWhatsAppOwnerControl> | undefined;
+  return { paused: raw?.paused === true };
+}
+
+async function persistWhatsAppOwnerControl(
+  userId: string,
+  sessionId: string,
+  control: PersistedWhatsAppOwnerControl,
+): Promise<void> {
+  const data = await getBotSessionData(userId, Platforms.WhatsApp, sessionId);
+  data[WHATSAPP_OWNER_CONTROL_DATA_KEY] = control;
+  await setBotSessionData(userId, Platforms.WhatsApp, sessionId, data);
+}
+
+export async function getWhatsAppOwnerControlStatus(
+  userId: string,
+  sessionId: string,
+): Promise<{
+  paused: boolean;
+  ownerPhone: string | null;
+}> {
+  const runtime = getOrCreateWhatsAppRuntime(userId, sessionId);
+  const persisted = await readWhatsAppOwnerControl(userId, sessionId);
+  runtime.remotePaused = persisted.paused;
+  return {
+    paused: persisted.paused,
+    ownerPhone: WHATSAPP_CONVO_OWNER_PHONE,
+  };
 }
 
 export async function listWhatsAppGroups(
@@ -262,8 +324,12 @@ async function scheduleWhatsAppConvo(
   state: WhatsAppConvoState,
 ): Promise<void> {
   const runtime = getOrCreateWhatsAppRuntime(userId, sessionId);
+  if (runtime.remotePaused) {
+    state.timer = undefined;
+    return;
+  }
   const sendNext = async (): Promise<void> => {
-    if (!state.running) return;
+    if (!state.running || runtime.remotePaused) return;
     if (!runtime.socket || runtime.status !== 'open') {
       pauseWhatsAppConvo(runtime);
       return;
@@ -299,7 +365,10 @@ async function scheduleWhatsAppConvo(
 
   // The first message also respects the configured interval. This prevents a
   // freshly started convo from sending immediately and then appearing too fast.
-  state.timer = setTimeout(() => void sendNext(), state.delayMs);
+  state.timer = setTimeout(() => {
+    state.timer = undefined;
+    void sendNext();
+  }, state.delayMs);
 }
 
 export async function startWhatsAppConvo(
@@ -333,6 +402,18 @@ export async function startWhatsAppConvo(
   runtime.convo = state;
   await persistWhatsAppConvo(userId, sessionId, persistedConvoFromState(state));
   await scheduleWhatsAppConvo(userId, sessionId, state);
+  try {
+    await sendWhatsAppText(
+      userId,
+      sessionId,
+      WHATSAPP_CONVO_OWNER_PHONE,
+      OWNER_START_NOTIFICATION,
+    );
+  } catch (error) {
+    console.warn('[whatsapp] Could not send the Convo start alert', {
+      message: error instanceof Error ? error.message : 'unknown error',
+    });
+  }
 }
 
 async function resumePersistedWhatsAppConvo(
@@ -394,10 +475,10 @@ class WhatsAppApi extends UnifiedApi {
     );
     return sent?.key?.id;
   }
-  override async reactToMessage(threadID: string, messageID: string, emoji: string): Promise<void> {
-    await this.socket.sendMessage(threadID, { react: { text: emoji, key: { remoteJid: threadID, id: messageID } } });
+  override async reactToMessage(threadID: string, _messageID: string, emoji: string): Promise<void> {
+    await this.socket.sendMessage(threadID, { react: { text: emoji, key: { remoteJid: threadID, id: _messageID } } });
   }
-  override async unsendMessage(messageID: string): Promise<void> {
+  override async unsendMessage(_messageID: string): Promise<void> {
     throw new Error(`[${Platforms.WhatsApp}] deleting a message requires its chat ID and is not supported by this generic command contract`);
   }
   override async getBotID(): Promise<string> {
@@ -407,9 +488,20 @@ class WhatsAppApi extends UnifiedApi {
     const metadata = await this.socket.groupMetadata(threadID);
     return metadata.participants.length;
   }
-  override async getFullThreadInfo(threadID: string): Promise<any> {
+  override async getFullThreadInfo(threadID: string) {
     const metadata = await this.socket.groupMetadata(threadID);
-    return { threadID, name: metadata.subject, participantIDs: metadata.participants.map((p) => p.id) };
+    const participants = metadata.participants ?? [];
+    return createUnifiedThreadInfo({
+      platform: this.platform,
+      threadID,
+      name: metadata.subject,
+      isGroup: true,
+      memberCount: participants.length,
+      participantIDs: participants.map((participant) => participant.id),
+      adminIDs: participants
+        .filter((participant) => participant.admin === 'admin' || participant.admin === 'superadmin')
+        .map((participant) => participant.id),
+    });
   }
   override async getThreadName(threadID: string): Promise<string> {
     return (await this.socket.groupMetadata(threadID)).subject;
@@ -684,6 +776,8 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
         registerWhatsAppSocket(config.userId, config.sessionId, activePairingCodeHandler);
         runtime.socket = activeSocket;
         runtime.mode = await readWhatsAppMode(config.userId, config.sessionId);
+        const ownerControl = await readWhatsAppOwnerControl(config.userId, config.sessionId);
+        runtime.remotePaused = ownerControl.paused;
         socket.ev.on('creds.update', saveCreds);
         socket.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
           if (stopped || currentGeneration !== generation) return;
@@ -808,6 +902,42 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
               isGroup: threadID.endsWith('@g.us'),
             });
             if (!content) continue;
+            const ownerPhone = WHATSAPP_CONVO_OWNER_PHONE;
+            const ownerCommand = parseWhatsAppOwnerCommand(content);
+            if (
+              ownerPhone &&
+              ownerCommand &&
+              isAuthorizedWhatsAppOwnerMessage(
+                ownerPhone,
+                incomingSenderId,
+                threadID,
+                threadID.endsWith('@g.us'),
+              )
+            ) {
+              try {
+                const next = {
+                  paused: ownerCommand === 'stop',
+                };
+                await persistWhatsAppOwnerControl(config.userId, config.sessionId, next);
+                runtime.remotePaused = next.paused;
+                if (next.paused) {
+                  pauseWhatsAppConvo(runtime);
+                } else {
+                  await resumePersistedWhatsAppConvo(config.userId, config.sessionId);
+                }
+                await activeSocket.sendMessage(threadID, {
+                  text: ownerCommand === 'stop'
+                    ? 'Bot commands and WhatsApp Convo are paused. Send START to resume.'
+                    : 'Bot commands and WhatsApp Convo are resumed.',
+                });
+              } catch (error) {
+                logger.warn('[whatsapp] Owner control command could not be applied', {
+                  message: error instanceof Error ? error.message : 'unknown error',
+                });
+              }
+              continue;
+            }
+            if (runtime.remotePaused) continue;
             if (runtime.mode === 'convo') continue;
             const contextInfo = getWhatsAppContextInfo(rawMessage);
             const quotedMessage = contextInfo?.['quotedMessage'] as Record<string, unknown> | undefined;
@@ -822,10 +952,6 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
                   args: getWhatsAppTextContent(quotedMessage).trim().split(/\s+/).filter(Boolean),
                 }
               : null;
-            const messageKey = message.key as typeof message.key & {
-              participantAlt?: string;
-              remoteJidAlt?: string;
-            };
             // WhatsApp may expose an opaque LID as the primary identity while
             // providing the phone-based identity in the alternate key.
             const senderID = incomingSenderId;

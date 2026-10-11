@@ -171,6 +171,11 @@ export class BotService {
   async getWhatsAppStatus(id: string): Promise<{
     status: string
     mode: 'bot' | 'convo' | 'both'
+    remotePaused: boolean
+    ownerControl: {
+      paused: boolean
+      ownerPhone: string | null
+    }
     convo: {
       running: boolean
       targetId: string
@@ -185,6 +190,11 @@ export class BotService {
     const response = await apiClient.get<{
       status: string
       mode: 'bot' | 'convo' | 'both'
+      remotePaused: boolean
+      ownerControl: {
+        paused: boolean
+        ownerPhone: string | null
+      }
       convo: {
         running: boolean
         targetId: string

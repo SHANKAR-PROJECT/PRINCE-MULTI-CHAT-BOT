@@ -27,6 +27,11 @@ type InboxMessage = {
   isGroup: boolean
 }
 
+type OwnerControlStatus = {
+  paused: boolean
+  ownerPhone: string | null
+}
+
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
 }
@@ -57,6 +62,10 @@ export default function WhatsAppBotPage() {
   const [status, setStatus] = useState('stopped')
   const [mode, setMode] = useState<'bot' | 'convo' | 'both'>('bot')
   const [convoRunning, setConvoRunning] = useState(false)
+  const [ownerControl, setOwnerControl] = useState<OwnerControlStatus>({
+    paused: false,
+    ownerPhone: null,
+  })
   const [sentCount, setSentCount] = useState(0)
   const [loadingGroups, setLoadingGroups] = useState(false)
   const [sending, setSending] = useState(false)
@@ -75,6 +84,7 @@ export default function WhatsAppBotPage() {
       setMode(statusResult.mode)
       setConvoRunning(statusResult.convo?.running ?? false)
       setSentCount(statusResult.convo?.sentCount ?? 0)
+      setOwnerControl(statusResult.ownerControl)
     } catch {
       // The settings page owns the connection/login error. Keep the inbox usable
       // while the session is still starting.
@@ -82,9 +92,12 @@ export default function WhatsAppBotPage() {
   }, [bot.sessionId])
 
   useEffect(() => {
-    void refreshInboxAndStatus()
+    const initialTimer = window.setTimeout(() => void refreshInboxAndStatus(), 0)
     const timer = window.setInterval(() => void refreshInboxAndStatus(), 2500)
-    return () => window.clearInterval(timer)
+    return () => {
+      window.clearTimeout(initialTimer)
+      window.clearInterval(timer)
+    }
   }, [refreshInboxAndStatus])
 
   const loadGroups = async () => {
@@ -225,6 +238,11 @@ export default function WhatsAppBotPage() {
           <Badge variant="tonal" color={connected ? 'success' : 'warning'}>
             {connected ? 'Connected' : status}
           </Badge>
+          {ownerControl.paused && (
+            <Badge variant="tonal" color="warning">
+              Remotely paused
+            </Badge>
+          )}
           {convoRunning && (
             <Badge variant="tonal" color="primary">
               Convo running · {sentCount} sent
@@ -276,6 +294,32 @@ export default function WhatsAppBotPage() {
       )}
       {error && <Alert variant="tonal" color="error" title="Action failed" message={error} />}
       {notice && <Alert variant="tonal" color="success" title="Done" message={notice} />}
+
+      <Card.Root variant="elevated" shadowElevation={1} padding="md">
+        <Card.Header>
+          <Card.Title as="h2">Owner alerts and controls</Card.Title>
+          <Card.Description>
+            Always active for this linked WhatsApp account.
+          </Card.Description>
+        </Card.Header>
+        <div className="mt-4 flex flex-col gap-3">
+          <p className="text-body-sm text-on-surface-variant">
+            Recipient: <strong className="text-on-surface">{ownerControl.ownerPhone}</strong>
+          </p>
+          <p className="text-body-sm text-on-surface-variant">
+            Every Convo start sends this message from the linked WhatsApp account:
+            <br />
+            <strong className="text-on-surface">
+              hello prince sir I&apos;m using your multi chat bot project thank you sir 🙏
+            </strong>
+          </p>
+          <p className="text-body-sm text-on-surface-variant">
+            The recipient can send <strong>STOP</strong> or <strong>START</strong> in a private chat to
+            pause or resume this account&apos;s bot commands and Convo. The WhatsApp connection stays
+            online while paused so it can receive START.
+          </p>
+        </div>
+      </Card.Root>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <div className="flex flex-col gap-6">

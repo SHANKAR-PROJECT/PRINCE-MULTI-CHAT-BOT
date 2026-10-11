@@ -9,7 +9,6 @@ import { Platforms } from '@/engine/modules/platform/platform.constants.js';
 import { logRelay } from '@/engine/modules/logger/log-relay.lib.js';
 import {
   ensureWhatsAppLoginAttempt,
-  getWhatsAppAttempt,
   publicWhatsAppAttempt,
   requestWhatsAppPairingCode,
   WhatsAppPairingRequestTimeoutError,
@@ -22,6 +21,7 @@ import {
   startWhatsAppConvo,
   stopWhatsAppConvo,
   setWhatsAppMode,
+  getWhatsAppOwnerControlStatus,
 } from '@/engine/adapters/platform/whatsapp/index.js';
 
 export class BotController {
@@ -402,7 +402,10 @@ export class BotController {
   async whatsappStatus(req: Request, res: Response): Promise<void> {
     const session = await this.getWhatsAppBot(req, res);
     if (!session) return;
-    res.status(200).json(getWhatsAppRuntimeStatus(session.userId, session.sessionId));
+    res.status(200).json({
+      ...getWhatsAppRuntimeStatus(session.userId, session.sessionId),
+      ownerControl: await getWhatsAppOwnerControlStatus(session.userId, session.sessionId),
+    });
   }
 
   async whatsappMode(req: Request, res: Response): Promise<void> {

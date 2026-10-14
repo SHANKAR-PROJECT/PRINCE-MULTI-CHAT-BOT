@@ -22,6 +22,8 @@ import {
   stopWhatsAppConvo,
   setWhatsAppMode,
   getWhatsAppOwnerControlStatus,
+  getWhatsAppConvoConfig,
+  saveWhatsAppConvoConfig,
 } from '@/engine/adapters/platform/whatsapp/index.js';
 
 export class BotController {
@@ -394,9 +396,13 @@ export class BotController {
     const session = await this.getWhatsAppBot(req, res);
     if (!session) return;
     const limit = Number(req.query['limit'] ?? 100);
-    res.status(200).json({
-      messages: getWhatsAppInbox(session.userId, session.sessionId, limit),
-    });
+    try {
+      res.status(200).json({
+        messages: await getWhatsAppInbox(session.userId, session.sessionId, limit),
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to load WhatsApp inbox history' });
+    }
   }
 
   async whatsappStatus(req: Request, res: Response): Promise<void> {
@@ -405,6 +411,7 @@ export class BotController {
     res.status(200).json({
       ...getWhatsAppRuntimeStatus(session.userId, session.sessionId),
       ownerControl: await getWhatsAppOwnerControlStatus(session.userId, session.sessionId),
+      convoConfig: await getWhatsAppConvoConfig(session.userId, session.sessionId),
     });
   }
 
@@ -467,6 +474,19 @@ export class BotController {
       });
     } catch (error) {
       res.status(409).json({ error: error instanceof Error ? error.message : 'Could not start WhatsApp convo' });
+    }
+  }
+
+  async whatsappConvoConfig(req: Request, res: Response): Promise<void> {
+    const session = await this.getWhatsAppBot(req, res);
+    if (!session) return;
+    try {
+      const config = await saveWhatsAppConvoConfig(session.userId, session.sessionId, req.body);
+      res.status(200).json({ config });
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Could not save WhatsApp Convo configuration',
+      });
     }
   }
 

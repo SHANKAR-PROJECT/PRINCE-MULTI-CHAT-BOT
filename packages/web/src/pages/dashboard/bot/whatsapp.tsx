@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Copy, MessageCircle, RefreshCw, Send, Square, Terminal } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Copy, MessageCircle, RefreshCw, Save, Send, Square, Terminal } from 'lucide-react'
 import Card from '@/components/ui/data-display/Card'
 import Button from '@/components/ui/buttons/Button'
 import Alert from '@/components/ui/feedback/Alert'
@@ -70,8 +70,10 @@ export default function WhatsAppBotPage() {
   const [loadingGroups, setLoadingGroups] = useState(false)
   const [sending, setSending] = useState(false)
   const [startingConvo, setStartingConvo] = useState(false)
+  const [savingConvoConfig, setSavingConvoConfig] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const convoConfigLoadedFor = useRef<string | null>(null)
 
   const refreshInboxAndStatus = useCallback(async () => {
     try {
@@ -85,6 +87,18 @@ export default function WhatsAppBotPage() {
       setConvoRunning(statusResult.convo?.running ?? false)
       setSentCount(statusResult.convo?.sentCount ?? 0)
       setOwnerControl(statusResult.ownerControl)
+      if (convoConfigLoadedFor.current !== bot.sessionId) {
+        convoConfigLoadedFor.current = bot.sessionId
+        const config = statusResult.convoConfig
+        if (config) {
+          setTargetId(config.targetId)
+          setNamePrefix(config.namePrefix)
+          setConvoText(config.messages.join('\n'))
+          setDelaySeconds(String(config.delaySeconds))
+          setLoop(config.loop)
+          setMaxMessages(String(config.maxMessages))
+        }
+      }
     } catch {
       // The settings page owns the connection/login error. Keep the inbox usable
       // while the session is still starting.
@@ -153,27 +167,62 @@ export default function WhatsAppBotPage() {
     }
   }
 
-  const startConvo = async () => {
-    const prefix = namePrefix.trim()
+  const saveConvoConfig = async (showNotice = true) => {
     const messages = convoText
       .split('\n')
       .map((line) => line.trim())
       .filter(Boolean)
-      .map((line) => prefix ? `${prefix} ${line}` : line)
     if (!targetId.trim() || messages.length === 0) {
       setError('Choose a target and add at least one convo message.')
-      return
+      throw new Error('Choose a target and add at least one convo message.')
     }
+    const delay = Math.max(Number(delaySeconds) || 3, 1)
+    const max = Math.max(Number(maxMessages) || 0, 0)
+    const result = await botService.saveWhatsAppConvoConfig(bot.sessionId, {
+      targetId: targetId.trim(),
+      namePrefix: namePrefix.trim(),
+      messages,
+      delaySeconds: delay,
+      loop,
+      maxMessages: max,
+    })
+    if (showNotice) {
+      setError(null)
+      setNotice('Configuration saved. It will be restored after a restart.')
+    }
+    return result.config
+  }
+
+  const saveConfig = async () => {
+    setSavingConvoConfig(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await saveConvoConfig()
+    } catch (saveError) {
+      if (!(saveError instanceof Error && saveError.message === 'Choose a target and add at least one convo message.')) {
+        setError(getErrorMessage(saveError, 'Could not save Convo configuration.'))
+      }
+    } finally {
+      setSavingConvoConfig(false)
+    }
+  }
+
+  const startConvo = async () => {
     setStartingConvo(true)
     setError(null)
     setNotice(null)
     try {
+      const config = await saveConvoConfig(false)
+      const messages = config.messages.map((line) =>
+        config.namePrefix ? `${config.namePrefix} ${line}` : line,
+      )
       await botService.startWhatsAppConvo(bot.sessionId, {
-        targetId: targetId.trim(),
+        targetId: config.targetId,
         messages,
-        delaySeconds: Math.max(Number(delaySeconds) || 3, 1),
-        loop,
-        maxMessages: Number(maxMessages) || 0,
+        delaySeconds: config.delaySeconds,
+        loop: config.loop,
+        maxMessages: config.maxMessages,
       })
       setConvoRunning(true)
       setNotice('WhatsApp convo started.')
@@ -420,7 +469,7 @@ export default function WhatsAppBotPage() {
           <Card.Root variant="elevated" shadowElevation={1} padding="md">
             <Card.Header>
               <Card.Title as="h2">WhatsApp Convo</Card.Title>
-              <Card.Description>Har line ek message hai. Same target par loop ya one-time sequence chalao.</Card.Description>
+              <Card.Description>Har line ek message hai. Save karne par target, name, lines aur timing restart ke baad bhi restore rahenge.</Card.Description>
             </Card.Header>
             <div className="mt-4 flex flex-col gap-3">
               <textarea
@@ -444,14 +493,23 @@ export default function WhatsAppBotPage() {
                 <input type="checkbox" checked={loop} onChange={(event) => setLoop(event.target.checked)} />
                 Repeat messages continuously
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  color="primary"
+                  leftIcon={<Save className="h-4 w-4" />}
+                  onClick={() => void saveConfig()}
+                  isLoading={savingConvoConfig}
+                >
+                  Save Configuration
+                </Button>
                 <Button
                   variant="filled"
                   color="primary"
                   leftIcon={<MessageCircle className="h-4 w-4" />}
                   onClick={() => void startConvo()}
                   isLoading={startingConvo}
-                  disabled={!connected || convoRunning}
+                  disabled={!connected || convoRunning || savingConvoConfig}
                 >
                   Start Convo
                 </Button>

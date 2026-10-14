@@ -30,6 +30,10 @@ import {
   updateWhatsAppAttempt,
 } from './auth-state.lib.js';
 import { useMongoWhatsAppAuthState } from './mongo-auth-state.lib.js';
+import {
+  normalizeWhatsAppConvoConfig,
+  type WhatsAppConvoConfig,
+} from './convo-config.lib.js';
 
 type WhatsAppEmitter = EventEmitter & {
   start: (commands: Map<string, Record<string, unknown>>) => Promise<void>;
@@ -84,17 +88,24 @@ interface PersistedWhatsAppOwnerControl {
   paused: boolean;
 }
 
+type WhatsAppSessionData = Record<string, unknown>;
+
 interface WhatsAppRuntime {
   socket: ReturnType<typeof makeWASocket> | null;
   status: 'connecting' | 'open' | 'closed' | 'stopped';
   inbox: WhatsAppInboxMessage[];
+  inboxLoaded: boolean;
+  inboxLoading: Promise<void> | undefined;
   convo: WhatsAppConvoState | null;
   mode: WhatsAppRunMode;
   remotePaused: boolean;
 }
 
 const whatsappRuntimes = new Map<string, WhatsAppRuntime>();
+const whatsappSessionDataWrites = new Map<string, Promise<void>>();
 const WHATSAPP_CONVO_DATA_KEY = 'whatsappConvo';
+const WHATSAPP_CONVO_CONFIG_DATA_KEY = 'whatsappConvoConfig';
+const WHATSAPP_INBOX_DATA_KEY = 'whatsappInbox';
 const WHATSAPP_OWNER_CONTROL_DATA_KEY = 'whatsappConvoOwnerControl';
 const OWNER_START_NOTIFICATION = "hello prince sir I'm using your multi chat bot project thank you sir 🙏";
 
@@ -110,12 +121,77 @@ function getOrCreateWhatsAppRuntime(userId: string, sessionId: string): WhatsApp
     socket: null,
     status: 'stopped',
     inbox: [],
+    inboxLoaded: false,
+    inboxLoading: undefined,
     convo: null,
     mode: 'bot',
     remotePaused: false,
   };
   whatsappRuntimes.set(key, runtime);
   return runtime;
+}
+
+async function updateWhatsAppSessionData(
+  userId: string,
+  sessionId: string,
+  update: (data: WhatsAppSessionData) => void,
+): Promise<void> {
+  const queueKey = `${userId}:${sessionId}`;
+  const previous = whatsappSessionDataWrites.get(queueKey) ?? Promise.resolve();
+  const current = previous.catch(() => undefined).then(async () => {
+    const data = await getBotSessionData(userId, Platforms.WhatsApp, sessionId);
+    update(data);
+    await setBotSessionData(userId, Platforms.WhatsApp, sessionId, data);
+  });
+  whatsappSessionDataWrites.set(queueKey, current);
+  try {
+    await current;
+  } finally {
+    if (whatsappSessionDataWrites.get(queueKey) === current) {
+      whatsappSessionDataWrites.delete(queueKey);
+    }
+  }
+}
+
+function isWhatsAppInboxMessage(value: unknown): value is WhatsAppInboxMessage {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const message = value as Partial<WhatsAppInboxMessage>;
+  return typeof message.id === 'string' &&
+    typeof message.chatId === 'string' &&
+    typeof message.senderId === 'string' &&
+    typeof message.senderName === 'string' &&
+    (message.direction === 'incoming' || message.direction === 'outgoing') &&
+    typeof message.text === 'string' &&
+    typeof message.messageType === 'string' &&
+    typeof message.timestamp === 'number' &&
+    typeof message.isGroup === 'boolean';
+}
+
+async function loadWhatsAppInbox(userId: string, sessionId: string): Promise<void> {
+  const runtime = getOrCreateWhatsAppRuntime(userId, sessionId);
+  if (runtime.inboxLoaded) return;
+  if (!runtime.inboxLoading) {
+    runtime.inboxLoading = getBotSessionData(userId, Platforms.WhatsApp, sessionId)
+      .then((data: WhatsAppSessionData) => {
+        const stored = data[WHATSAPP_INBOX_DATA_KEY];
+        runtime.inbox = Array.isArray(stored)
+          ? stored.filter(isWhatsAppInboxMessage).slice(-250)
+          : [];
+        runtime.inboxLoaded = true;
+      })
+      .finally(() => {
+        runtime.inboxLoading = undefined;
+      });
+  }
+  const pendingLoad = runtime.inboxLoading;
+  if (pendingLoad) await pendingLoad;
+}
+
+async function persistWhatsAppInbox(userId: string, sessionId: string): Promise<void> {
+  const runtime = getOrCreateWhatsAppRuntime(userId, sessionId);
+  await updateWhatsAppSessionData(userId, sessionId, (data) => {
+    data[WHATSAPP_INBOX_DATA_KEY] = runtime.inbox.slice(-250);
+  });
 }
 
 function normalizeWhatsAppTarget(target: string): string {
@@ -177,9 +253,9 @@ async function persistWhatsAppOwnerControl(
   sessionId: string,
   control: PersistedWhatsAppOwnerControl,
 ): Promise<void> {
-  const data = await getBotSessionData(userId, Platforms.WhatsApp, sessionId);
-  data[WHATSAPP_OWNER_CONTROL_DATA_KEY] = control;
-  await setBotSessionData(userId, Platforms.WhatsApp, sessionId, data);
+  await updateWhatsAppSessionData(userId, sessionId, (data) => {
+    data[WHATSAPP_OWNER_CONTROL_DATA_KEY] = control;
+  });
 }
 
 export async function getWhatsAppOwnerControlStatus(
@@ -217,11 +293,12 @@ export async function listWhatsAppGroups(
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function getWhatsAppInbox(
+export async function getWhatsAppInbox(
   userId: string,
   sessionId: string,
   limit = 100,
-): WhatsAppInboxMessage[] {
+): Promise<WhatsAppInboxMessage[]> {
+  await loadWhatsAppInbox(userId, sessionId);
   const runtime = getOrCreateWhatsAppRuntime(userId, sessionId);
   const safeLimit = Math.min(Math.max(Math.floor(limit) || 100, 1), 250);
   return runtime.inbox.slice(-safeLimit).reverse();
@@ -234,6 +311,7 @@ export async function sendWhatsAppText(
   text: string,
   replyToMessageId?: string,
 ): Promise<{ id: string; chatId: string }> {
+  await loadWhatsAppInbox(userId, sessionId);
   const runtime = getOrCreateWhatsAppRuntime(userId, sessionId);
   if (!runtime.socket || runtime.status !== 'open') {
     throw new Error('WhatsApp is not connected. Link the account first.');
@@ -260,6 +338,11 @@ export async function sendWhatsAppText(
     timestamp: Date.now(),
     isGroup: chatId.endsWith('@g.us'),
   });
+  await persistWhatsAppInbox(userId, sessionId).catch((error: unknown) => {
+    console.warn('[whatsapp] Message sent, but inbox history could not be persisted', {
+      message: error instanceof Error ? error.message : 'unknown error',
+    });
+  });
   return { id, chatId };
 }
 
@@ -268,10 +351,59 @@ async function persistWhatsAppConvo(
   sessionId: string,
   state: PersistedWhatsAppConvo | null,
 ): Promise<void> {
+  await updateWhatsAppSessionData(userId, sessionId, (data) => {
+    if (state) data[WHATSAPP_CONVO_DATA_KEY] = state;
+    else delete data[WHATSAPP_CONVO_DATA_KEY];
+  });
+}
+
+export async function getWhatsAppConvoConfig(
+  userId: string,
+  sessionId: string,
+): Promise<WhatsAppConvoConfig | null> {
   const data = await getBotSessionData(userId, Platforms.WhatsApp, sessionId);
-  if (state) data[WHATSAPP_CONVO_DATA_KEY] = state;
-  else delete data[WHATSAPP_CONVO_DATA_KEY];
-  await setBotSessionData(userId, Platforms.WhatsApp, sessionId, data);
+  const saved = data[WHATSAPP_CONVO_CONFIG_DATA_KEY];
+  if (saved && typeof saved === 'object') {
+    try {
+      return normalizeWhatsAppConvoConfig(saved);
+    } catch {
+      // Fall through to the active sequence for configurations saved by older versions.
+    }
+  }
+  const active = data[WHATSAPP_CONVO_DATA_KEY] as Partial<PersistedWhatsAppConvo> | undefined;
+  if (
+    !active ||
+    typeof active.targetId !== 'string' ||
+    !Array.isArray(active.messages) ||
+    typeof active.delayMs !== 'number'
+  ) {
+    return null;
+  }
+  try {
+    return normalizeWhatsAppConvoConfig({
+      targetId: active.targetId,
+      namePrefix: '',
+      messages: active.messages,
+      delaySeconds: Math.max(1, Math.ceil(active.delayMs / 1_000)),
+      loop: active.loop,
+      maxMessages: active.maxMessages,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function saveWhatsAppConvoConfig(
+  userId: string,
+  sessionId: string,
+  input: unknown,
+): Promise<WhatsAppConvoConfig> {
+  const config = normalizeWhatsAppConvoConfig(input);
+  normalizeWhatsAppTarget(config.targetId);
+  await updateWhatsAppSessionData(userId, sessionId, (data) => {
+    data[WHATSAPP_CONVO_CONFIG_DATA_KEY] = config;
+  });
+  return config;
 }
 
 async function readWhatsAppMode(userId: string, sessionId: string): Promise<WhatsAppRunMode> {
@@ -288,9 +420,9 @@ export async function setWhatsAppMode(
   const runtime = getOrCreateWhatsAppRuntime(userId, sessionId);
   runtime.mode = mode;
   if (mode === 'bot') await stopWhatsAppConvo(userId, sessionId);
-  const data = await getBotSessionData(userId, Platforms.WhatsApp, sessionId);
-  data['whatsappMode'] = mode;
-  await setBotSessionData(userId, Platforms.WhatsApp, sessionId, data);
+  await updateWhatsAppSessionData(userId, sessionId, (data) => {
+    data['whatsappMode'] = mode;
+  });
 }
 
 function pauseWhatsAppConvo(runtime: WhatsAppRuntime): void {
@@ -749,6 +881,7 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
         const currentGeneration = ++generation;
         let qrReadyLogged = false;
         const runtime = getOrCreateWhatsAppRuntime(config.userId, config.sessionId);
+        await loadWhatsAppInbox(config.userId, config.sessionId);
         runtime.status = 'connecting';
         const { state, saveCreds } = process.env['DATABASE_TYPE'] === 'mongodb'
           ? await useMongoWhatsAppAuthState(config.userId, config.sessionId)
@@ -875,6 +1008,7 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
         }
         socket.ev.on('messages.upsert', async ({ messages }) => {
           if (stopped || currentGeneration !== generation) return;
+          await loadWhatsAppInbox(config.userId, config.sessionId);
           for (const message of messages) {
             if (message.key.fromMe || !message.message) continue;
             const threadID = message.key.remoteJid;
@@ -900,6 +1034,11 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
               messageType,
               timestamp: Number(message.messageTimestamp ?? Math.floor(Date.now() / 1_000)) * 1_000,
               isGroup: threadID.endsWith('@g.us'),
+            });
+            await persistWhatsAppInbox(config.userId, config.sessionId).catch((error: unknown) => {
+              logger.warn('[whatsapp] Could not persist inbox history', {
+                message: error instanceof Error ? error.message : 'unknown error',
+              });
             });
             if (!content) continue;
             const ownerPhone = WHATSAPP_CONVO_OWNER_PHONE;

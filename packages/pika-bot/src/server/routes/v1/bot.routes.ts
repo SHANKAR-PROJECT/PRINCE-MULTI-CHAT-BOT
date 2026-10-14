@@ -85,6 +85,9 @@ botRouter.post('/:id/whatsapp/send', (req, res) => {
 botRouter.post('/:id/whatsapp/convo/start', (req, res) => {
   void botController.whatsappConvoStart(req, res);
 });
+botRouter.put('/:id/whatsapp/convo/config', (req, res) => {
+  void botController.whatsappConvoConfig(req, res);
+});
 botRouter.post('/:id/whatsapp/convo/stop', (req, res) => {
   void botController.whatsappConvoStop(req, res);
 });

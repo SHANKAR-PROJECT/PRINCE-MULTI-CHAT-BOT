@@ -186,6 +186,14 @@ export class BotService {
       sentCount: number
       nextIndex: number
     } | null
+    convoConfig: {
+      targetId: string
+      namePrefix: string
+      messages: string[]
+      delaySeconds: number
+      loop: boolean
+      maxMessages: number
+    } | null
   }> {
     const response = await apiClient.get<{
       status: string
@@ -205,7 +213,30 @@ export class BotService {
         sentCount: number
         nextIndex: number
       } | null
+      convoConfig: {
+        targetId: string
+        namePrefix: string
+        messages: string[]
+        delaySeconds: number
+        loop: boolean
+        maxMessages: number
+      } | null
     }>(`/api/v1/bots/${id}/whatsapp/status`)
+    return response.data
+  }
+
+  async saveWhatsAppConvoConfig(id: string, config: {
+    targetId: string
+    namePrefix: string
+    messages: string[]
+    delaySeconds: number
+    loop: boolean
+    maxMessages: number
+  }): Promise<{ config: typeof config }> {
+    const response = await apiClient.put<{ config: typeof config }>(
+      `/api/v1/bots/${id}/whatsapp/convo/config`,
+      config,
+    )
     return response.data
   }
 

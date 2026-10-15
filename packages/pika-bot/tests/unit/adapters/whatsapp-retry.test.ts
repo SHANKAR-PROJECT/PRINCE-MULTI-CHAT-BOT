@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { getWhatsAppBackoffDelay } from '../../../src/engine/adapters/platform/whatsapp/retry.lib.js';
+import {
+  getWhatsAppBackoffDelay,
+  shouldRecycleStuckWhatsAppSocket,
+} from '../../../src/engine/adapters/platform/whatsapp/retry.lib.js';
 
 describe('WhatsApp reconnect backoff', () => {
   it('doubles retry intervals and caps them at the configured maximum', () => {
@@ -11,5 +14,10 @@ describe('WhatsApp reconnect backoff', () => {
 
   it('sanitizes invalid attempts and intervals', () => {
     expect(getWhatsAppBackoffDelay(0, 0, 0)).toBe(1);
+  });
+
+  it('only closes a transport that is still connecting', () => {
+    expect(shouldRecycleStuckWhatsAppSocket(true)).toBe(true);
+    expect(shouldRecycleStuckWhatsAppSocket(false)).toBe(false);
   });
 });

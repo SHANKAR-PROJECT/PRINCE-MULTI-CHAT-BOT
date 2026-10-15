@@ -34,7 +34,10 @@ import {
   normalizeWhatsAppConvoConfig,
   type WhatsAppConvoConfig,
 } from './convo-config.lib.js';
-import { getWhatsAppBackoffDelay } from './retry.lib.js';
+import {
+  getWhatsAppBackoffDelay,
+  shouldRecycleStuckWhatsAppSocket,
+} from './retry.lib.js';
 
 type WhatsAppEmitter = EventEmitter & {
   start: (commands: Map<string, Record<string, unknown>>) => Promise<void>;
@@ -1026,8 +1029,15 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
               runtime.status === 'connecting' &&
               runtime.socket === activeSocket
             ) {
-              logger.warn('[whatsapp] Reconnect did not reach open state; restarting socket');
-              activeSocket.ws.close();
+              const isConnecting = activeSocket.ws.isConnecting;
+              const restartSocket = shouldRecycleStuckWhatsAppSocket(isConnecting);
+              logger.warn(
+                restartSocket
+                  ? '[whatsapp] Reconnect transport is still connecting; restarting socket'
+                  : '[whatsapp] WhatsApp handshake is still pending on an open transport',
+                { isConnecting, isOpen: activeSocket.ws.isOpen, restartSocket },
+              );
+              if (restartSocket) activeSocket.ws.close();
             }
           }, 60_000);
         }

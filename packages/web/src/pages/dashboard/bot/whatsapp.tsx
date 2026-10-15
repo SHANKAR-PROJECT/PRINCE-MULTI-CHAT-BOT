@@ -49,7 +49,7 @@ function formatTime(timestamp: number): string {
 }
 
 export default function WhatsAppBotPage() {
-  const { bot, isActive } = useBotContext()
+  const { bot } = useBotContext()
   const [groups, setGroups] = useState<Group[]>([])
   const [inbox, setInbox] = useState<InboxMessage[]>([])
   const [targetId, setTargetId] = useState('')
@@ -263,6 +263,18 @@ export default function WhatsAppBotPage() {
   }
 
   const connected = status === 'open'
+  const connectionStatusTitle =
+    status === 'connecting'
+      ? 'WhatsApp reconnect ho raha hai'
+      : status === 'closed'
+        ? 'WhatsApp connection ruk gaya'
+        : 'WhatsApp abhi connected nahi hai'
+  const connectionStatusMessage =
+    status === 'connecting'
+      ? 'Render MongoDB me saved login se WhatsApp connection restore kar raha hai. MongoDB credentials save karta hai, live connection nahi—use har restart ke baad dobara banana padta hai. Phone me linked dikhna server ke online hone ka proof nahi; abhi naya QR scan na karein.'
+      : status === 'closed'
+        ? 'Connection toot gaya hai; server reconnect try kar raha hai. Dobara pair sirf tab karein jab Settings me naya QR/pairing code aaye ya status logged out bataye.'
+        : 'Bot abhi run nahi ho raha. Settings me WhatsApp login status dekhein; naya QR sirf fresh pairing ki zaroorat par scan karein.'
   const selectedGroup = useMemo(
     () => groups.find((group) => group.id === targetId),
     [groups, targetId],
@@ -337,8 +349,8 @@ export default function WhatsAppBotPage() {
         <Alert
           variant="tonal"
           color="warning"
-          title="WhatsApp abhi connected nahi hai"
-          message={`Settings tab me jaakar QR scan ya pairing code se link karo. Current bot status: ${isActive ? 'starting' : 'stopped'}.`}
+          title={connectionStatusTitle}
+          message={connectionStatusMessage}
         />
       )}
       {error && <Alert variant="tonal" color="error" title="Action failed" message={error} />}

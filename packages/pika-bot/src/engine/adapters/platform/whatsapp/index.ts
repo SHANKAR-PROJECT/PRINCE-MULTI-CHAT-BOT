@@ -36,7 +36,7 @@ import {
 } from './convo-config.lib.js';
 import {
   getWhatsAppBackoffDelay,
-  shouldRecycleStuckWhatsAppSocket,
+  shouldRecycleTimedOutWhatsAppSocket,
 } from './retry.lib.js';
 
 type WhatsAppEmitter = EventEmitter & {
@@ -1030,14 +1030,22 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
               runtime.socket === activeSocket
             ) {
               const isConnecting = activeSocket.ws.isConnecting;
-              const restartSocket = shouldRecycleStuckWhatsAppSocket(isConnecting);
-              logger.warn(
-                restartSocket
-                  ? '[whatsapp] Reconnect transport is still connecting; restarting socket'
-                  : '[whatsapp] WhatsApp handshake is still pending on an open transport',
-                { isConnecting, isOpen: activeSocket.ws.isOpen, restartSocket },
+              const isOpen = activeSocket.ws.isOpen;
+              const shouldRecycle = shouldRecycleTimedOutWhatsAppSocket(
+                isConnecting,
+                isOpen,
               );
-              if (restartSocket) activeSocket.ws.close();
+              logger.warn(
+                '[whatsapp] Reconnect handshake did not reach open state within 60s',
+                { isConnecting, isOpen, shouldRecycle },
+              );
+              if (shouldRecycle) {
+                void activeSocket.ws.close().catch((error: unknown) => {
+                  logger.warn('[whatsapp] Could not recycle timed-out reconnect socket', {
+                    message: error instanceof Error ? error.message : 'unknown error',
+                  });
+                });
+              }
             }
           }, 60_000);
         }

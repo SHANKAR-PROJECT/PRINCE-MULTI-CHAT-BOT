@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   getWhatsAppBackoffDelay,
-  shouldRecycleStuckWhatsAppSocket,
+  shouldRecycleTimedOutWhatsAppSocket,
 } from '../../../src/engine/adapters/platform/whatsapp/retry.lib.js';
 
 describe('WhatsApp reconnect backoff', () => {
@@ -16,8 +16,9 @@ describe('WhatsApp reconnect backoff', () => {
     expect(getWhatsAppBackoffDelay(0, 0, 0)).toBe(1);
   });
 
-  it('only closes a transport that is still connecting', () => {
-    expect(shouldRecycleStuckWhatsAppSocket(true)).toBe(true);
-    expect(shouldRecycleStuckWhatsAppSocket(false)).toBe(false);
+  it('recycles an open transport when the WhatsApp handshake is still not open', () => {
+    expect(shouldRecycleTimedOutWhatsAppSocket(false, true)).toBe(true);
+    expect(shouldRecycleTimedOutWhatsAppSocket(true, false)).toBe(true);
+    expect(shouldRecycleTimedOutWhatsAppSocket(false, false)).toBe(false);
   });
 });

@@ -55,6 +55,26 @@ export default function BotSettingsPage() {
   const [whatsappLinkError, setWhatsappLinkError] = useState<string | null>(null)
   const [isRequestingPairing, setIsRequestingPairing] = useState(false)
   const [isStartingWhatsApp, setIsStartingWhatsApp] = useState(false)
+  const whatsappAuthHint = (() => {
+    switch (whatsappAuth?.status) {
+      case 'qr':
+        return 'QR ready hai. WhatsApp → Linked devices se scan karo; pairing code button bhi ab available hai.'
+      case 'pairing':
+        return 'Pairing code ready hai. WhatsApp me “Link with phone number” kholkar code enter karo.'
+      case 'linked':
+        return 'WhatsApp account link ho gaya hai.'
+      case 'logged-out':
+        return 'WhatsApp ne saved session logout kar diya. Naya QR scan karke dobara link karo.'
+      case 'error':
+        return whatsappAuth.error ?? 'WhatsApp login attempt fail hua. Render logs check karo.'
+      case 'waiting':
+        return whatsappAuth.error
+          ? 'WhatsApp connection retry ho raha hai. Abhi naya QR/pairing code ready nahi; status “QR” hone tak pairing request wait karegi.'
+          : 'WhatsApp login connection ka wait ho raha hai. QR/pairing code tabhi use karo jab status “QR” dikhaye.'
+      default:
+        return 'WhatsApp login status load ho raha hai.'
+    }
+  })()
 
   const navigate = useNavigate()
   const {
@@ -616,9 +636,9 @@ export default function BotSettingsPage() {
             <p className="text-center text-body-sm text-on-surface-variant">
               Status: {whatsappAuth?.status ?? 'Loading QR…'}
             </p>
-            {!whatsappAuth?.qr && whatsappAuth?.status !== 'linked' && (
+            {whatsappAuth?.status !== 'linked' && (
               <p className="text-center text-body-sm text-on-surface-variant">
-                QR ban raha hai—page ko open rakho. Neeche pairing code bhi use kar sakte ho.
+                {whatsappAuthHint}
               </p>
             )}
             <div className="flex flex-col gap-2 sm:flex-row">

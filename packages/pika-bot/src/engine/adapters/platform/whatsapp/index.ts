@@ -34,6 +34,7 @@ import {
   normalizeWhatsAppConvoConfig,
   type WhatsAppConvoConfig,
 } from './convo-config.lib.js';
+import { getWhatsAppBackoffDelay } from './retry.lib.js';
 
 type WhatsAppEmitter = EventEmitter & {
   start: (commands: Map<string, Record<string, unknown>>) => Promise<void>;
@@ -70,6 +71,7 @@ interface WhatsAppConvoState {
   maxMessages: number;
   sentCount: number;
   nextIndex: number;
+  retryCount: number;
   timer?: NodeJS.Timeout | undefined;
 }
 
@@ -82,6 +84,7 @@ interface PersistedWhatsAppConvo {
   maxMessages: number;
   sentCount: number;
   nextIndex: number;
+  retryCount?: number;
 }
 
 interface PersistedWhatsAppOwnerControl {
@@ -440,6 +443,7 @@ function persistedConvoFromState(state: WhatsAppConvoState): PersistedWhatsAppCo
     maxMessages: state.maxMessages,
     sentCount: state.sentCount,
     nextIndex: state.nextIndex,
+    retryCount: state.retryCount,
   };
 }
 
@@ -475,6 +479,7 @@ async function scheduleWhatsAppConvo(
       await sendWhatsAppText(userId, sessionId, state.targetId, state.messages[state.nextIndex] ?? '');
       state.sentCount += 1;
       state.nextIndex += 1;
+      state.retryCount = 0;
       if (state.nextIndex >= state.messages.length) {
         if (!state.loop) {
           state.running = false;
@@ -485,22 +490,43 @@ async function scheduleWhatsAppConvo(
       }
       await persistWhatsAppConvo(userId, sessionId, persistedConvoFromState(state));
       if (state.running) state.timer = setTimeout(() => void sendNext(), state.delayMs);
-    } catch {
+    } catch (error) {
+      if (!state.running) return;
       if (!runtime.socket || runtime.status !== 'open') {
         pauseWhatsAppConvo(runtime);
         return;
       }
-      state.running = false;
-      await persistWhatsAppConvo(userId, sessionId, persistedConvoFromState(state));
+      state.retryCount += 1;
+      const retryDelayMs = getWhatsAppBackoffDelay(
+        state.retryCount,
+        Math.max(state.delayMs, 15_000),
+        5 * 60_000,
+      );
+      console.warn('[whatsapp] Convo send failed; retrying with backoff', {
+        attempt: state.retryCount,
+        retryDelayMs,
+        message: error instanceof Error ? error.message : 'unknown error',
+      });
+      await persistWhatsAppConvo(userId, sessionId, persistedConvoFromState(state)).catch(() => undefined);
+      state.timer = setTimeout(() => {
+        state.timer = undefined;
+        void sendNext();
+      }, retryDelayMs);
     }
   };
 
-  // The first message also respects the configured interval. This prevents a
-  // freshly started convo from sending immediately and then appearing too fast.
+  // Fresh runs use the configured interval; resumed failures retain their backoff.
+  const waitMs = state.retryCount > 0
+    ? getWhatsAppBackoffDelay(
+        state.retryCount,
+        Math.max(state.delayMs, 15_000),
+        5 * 60_000,
+      )
+    : state.delayMs;
   state.timer = setTimeout(() => {
     state.timer = undefined;
     void sendNext();
-  }, state.delayMs);
+  }, waitMs);
 }
 
 export async function startWhatsAppConvo(
@@ -530,6 +556,7 @@ export async function startWhatsAppConvo(
     maxMessages: Math.max(Math.floor(options.maxMessages ?? 0), 0),
     sentCount: 0,
     nextIndex: 0,
+    retryCount: 0,
   };
   runtime.convo = state;
   await persistWhatsAppConvo(userId, sessionId, persistedConvoFromState(state));
@@ -565,7 +592,8 @@ async function resumePersistedWhatsAppConvo(
     typeof persisted.loop !== 'boolean' ||
     typeof persisted.maxMessages !== 'number' ||
     typeof persisted.sentCount !== 'number' ||
-    typeof persisted.nextIndex !== 'number'
+    typeof persisted.nextIndex !== 'number' ||
+    (persisted.retryCount !== undefined && typeof persisted.retryCount !== 'number')
   ) {
     return;
   }
@@ -583,6 +611,7 @@ async function resumePersistedWhatsAppConvo(
         maxMessages: persisted.maxMessages,
         sentCount: persisted.sentCount,
         nextIndex: persisted.nextIndex,
+        retryCount: persisted.retryCount ?? 0,
       };
   runtime.convo = state;
   await scheduleWhatsAppConvo(userId, sessionId, state);
@@ -853,6 +882,8 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
   let stopped = false;
   let generation = 0;
   let reconnectTimer: NodeJS.Timeout | null = null;
+  let connectionWatchdog: NodeJS.Timeout | null = null;
+  let reconnectAttempt = 0;
   let pairingFallbackTimer: NodeJS.Timeout | null = null;
   let pairingCodeHandler: ((phone: string) => Promise<string>) | null = null;
   let automaticPairingAttempted = false;
@@ -867,8 +898,10 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
       cleanup: async () => {
         generation += 1;
         if (reconnectTimer) clearTimeout(reconnectTimer);
+        if (connectionWatchdog) clearTimeout(connectionWatchdog);
         if (pairingFallbackTimer) clearTimeout(pairingFallbackTimer);
         reconnectTimer = null;
+        connectionWatchdog = null;
         pairingFallbackTimer = null;
         if (pairingCodeHandler) {
           unregisterWhatsAppSocket(config.userId, config.sessionId, pairingCodeHandler);
@@ -926,6 +959,9 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
             }
           }
           if (connection === 'open') {
+            if (connectionWatchdog) clearTimeout(connectionWatchdog);
+            connectionWatchdog = null;
+            reconnectAttempt = 0;
             unregisterWhatsAppSocket(config.userId, config.sessionId, activePairingCodeHandler);
             if (pairingCodeHandler === activePairingCodeHandler) pairingCodeHandler = null;
             runtime.status = 'open';
@@ -937,6 +973,8 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
             });
           }
           if (connection === 'close') {
+            if (connectionWatchdog) clearTimeout(connectionWatchdog);
+            connectionWatchdog = null;
             unregisterWhatsAppSocket(config.userId, config.sessionId, activePairingCodeHandler);
             if (pairingCodeHandler === activePairingCodeHandler) pairingCodeHandler = null;
             runtime.status = 'closed';
@@ -960,19 +998,39 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
               qr: undefined,
               pairingCode: undefined,
             });
-            logger.warn('[whatsapp] Connection closed before linking', {
+            const reconnectDelayMs = getWhatsAppBackoffDelay(
+              ++reconnectAttempt,
+              3_000,
+              120_000,
+            );
+            logger.warn('[whatsapp] Connection closed; reconnecting with backoff', {
               code,
               message: disconnectError?.message,
+              reconnectDelayMs,
             });
             void sessionManager.markInactive(smKey);
             if (!reconnectTimer) {
               reconnectTimer = setTimeout(() => {
                 reconnectTimer = null;
                 if (!stopped && currentGeneration === generation) void emitter.start(activeCommands);
-              }, 3_000);
+              }, reconnectDelayMs);
             }
           }
         });
+        if (state.creds.registered) {
+          connectionWatchdog = setTimeout(() => {
+            connectionWatchdog = null;
+            if (
+              !stopped &&
+              currentGeneration === generation &&
+              runtime.status === 'connecting' &&
+              runtime.socket === activeSocket
+            ) {
+              logger.warn('[whatsapp] Reconnect did not reach open state; restarting socket');
+              activeSocket.ws.close();
+            }
+          }, 60_000);
+        }
         if (!state.creds.registered && config.phoneNumber && !automaticPairingAttempted) {
           pairingFallbackTimer = setTimeout(() => {
             pairingFallbackTimer = null;
@@ -1114,8 +1172,10 @@ export function createWhatsAppListener(config: WhatsAppConfig): WhatsAppEmitter 
     stopped = true;
     generation += 1;
     if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (connectionWatchdog) clearTimeout(connectionWatchdog);
     if (pairingFallbackTimer) clearTimeout(pairingFallbackTimer);
     reconnectTimer = null;
+    connectionWatchdog = null;
     pairingFallbackTimer = null;
     socket?.ws?.close();
     socket = null;

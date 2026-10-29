@@ -1,4 +1,3 @@
-// src/app/commands/sing.ts
 
 import axios from 'axios';
 
@@ -7,10 +6,6 @@ import { Role } from '@/engine/constants/role.constants.js';
 import { MessageStyle } from '@/engine/constants/message-style.constants.js';
 import type { CommandConfig } from '@/engine/types/module-config.types.js';
 import { createUrl } from '@/engine/utils/api.util.js';
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Types
-// ─────────────────────────────────────────────────────────────────────────────
 
 interface MusicItem {
   id: string;
@@ -36,41 +31,28 @@ interface WajiroYtsResponse {
   };
 }
 
-interface YtDlpStreamMedia {
-  mp4: string;
-  mp3: string;
-}
-interface YtDlpStreamResponse {
-  credit?: string;
-  version?: string;
-  media: YtDlpStreamMedia;
-  ApiCount?: number;
-  ms?: number;
+interface PikaApiResponse {
+  success: boolean;
+  title: string;
+  author?: string;
+  duration?: number | string;
   error?: string;
+  download?: {
+    music?: string;
+    video?: string;
+  };
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Constants
-// ─────────────────────────────────────────────────────────────────────────────
-
-const YTDL_API = 'https://yt-dlp-stream.onrender.com/api/v2/q';
-
-// ─────────────────────────────────────────────────────────────────────────────
-// State
-// ─────────────────────────────────────────────────────────────────────────────
+const API_BASE = 'https://prince-yt-dlp.vercel.app/api/info';
 
 const STATE = {
   awaiting_selection: 'awaiting_selection',
 } as const;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Config
-// ─────────────────────────────────────────────────────────────────────────────
-
 export const config: CommandConfig = {
   name: 'sing',
   aliases: ['music', 'song'] as string[],
-  version: '2.0.0',
+  version: '2.1.0',
   role: Role.ANYONE,
   author: 'Prince Malhotra',
   description: 'Searches YouTube for a song and sends it as audio.',
@@ -79,10 +61,6 @@ export const config: CommandConfig = {
   cooldown: 25,
   hasPrefix: true,
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Command Handler
-// ─────────────────────────────────────────────────────────────────────────────
 
 export const onCommand = async ({
   chat,
@@ -104,9 +82,7 @@ export const onCommand = async ({
       `Looking up _"${truncate(query, 28)}"_ on YouTube...`,
   });
 
-  const url = createUrl('wajiro', '/api/v1/yts', {
-    q: query,
-  });
+  const url = createUrl('wajiro', '/api/v1/yts', { q: query });
 
   if (!url) {
     if (loadingId) {
@@ -115,11 +91,8 @@ export const onCommand = async ({
 
     await chat.replyMessage({
       style: MessageStyle.MARKDOWN,
-      message:
-        `⚠️ **Internal Error**\n\n` +
-        `Failed to build the search URL.`,
+      message: '⚠️ Failed to build the search URL.',
     });
-
     return;
   }
 
@@ -137,11 +110,8 @@ export const onCommand = async ({
 
       await chat.replyMessage({
         style: MessageStyle.MARKDOWN,
-        message:
-          `🔇 **No Results**\n\n` +
-          `No results found for _"${query}"_.`,
+        message: `🔇 No results found for _"${query}"_.`,
       });
-
       return;
     }
 
@@ -161,11 +131,8 @@ export const onCommand = async ({
 
       await chat.replyMessage({
         style: MessageStyle.MARKDOWN,
-        message:
-          `🔇 **No Results**\n\n` +
-          `All matching tracks exceed 10 minutes.`,
+        message: '🔇 All matching tracks exceed 10 minutes.',
       });
-
       return;
     }
 
@@ -198,16 +165,10 @@ export const onCommand = async ({
 
     await chat.replyMessage({
       style: MessageStyle.MARKDOWN,
-      message:
-        `❌ **Search Failed**\n\n` +
-        `${error.message ?? 'Unknown error occurred.'}`,
+      message: `❌ **Search Failed**\n\n${error.message ?? 'Unknown error.'}`,
     });
   }
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Reply Handler
-// ─────────────────────────────────────────────────────────────────────────────
 
 export const onReply = {
   [STATE.awaiting_selection]: async ({
@@ -220,8 +181,7 @@ export const onReply = {
     const query = session.context['query'] as string;
     const messageID = session.context['messageID'] as string | undefined;
 
-    const raw = String(event['message'] ?? '').trim();
-    const selection = parseInt(raw, 10);
+    const selection = parseInt(String(event['message'] ?? '').trim(), 10);
 
     state.delete(session.id);
 
@@ -232,24 +192,18 @@ export const onReply = {
     ) {
       await chat.replyMessage({
         style: MessageStyle.MARKDOWN,
-        message:
-          `⚠️ **Invalid Selection**\n\n` +
-          `Reply with a number between **1** and **${filtered.length}**.`,
+        message: `⚠️ Reply with a number between 1 and ${filtered.length}.`,
       });
-
       return;
     }
 
-    const video = filtered[selection - 1];
+    const track = filtered[selection - 1];
 
-    if (!video?.id) {
+    if (!track?.id) {
       await chat.replyMessage({
         style: MessageStyle.MARKDOWN,
-        message:
-          `⚠️ **Invalid Item**\n\n` +
-          `The selected track is unavailable.`,
+        message: '⚠️ The selected track is unavailable.',
       });
-
       return;
     }
 
@@ -257,62 +211,56 @@ export const onReply = {
       await chat.unsendMessage(messageID).catch(() => {});
     }
 
-    const link = `https://www.youtube.com/watch?v=${video.id}`;
+    const youtubeUrl = `https://www.youtube.com/watch?v=${track.id}`;
 
-    const safeName = query
+    const safeName = (track.title || query)
       .replace(/[^a-z0-9]/gi, '_')
-      .slice(0, 40);
+      .slice(0, 60) || 'song';
 
     const downloadingId = await chat.replyMessage({
       style: MessageStyle.MARKDOWN,
       message:
-        `⏳ **Downloading**\n\n` +
-        `**Track:** _${truncate(video.title, 36)}_\n` +
-        `**Length:** ${video.duration ?? '—'}\n\n` +
-        `Please wait while the audio is being prepared...`,
+        `⏳ **Downloading Song**\n\n` +
+        `**Track:** _${truncate(track.title, 36)}_\n` +
+        `**Length:** ${track.duration ?? '—'}`,
     });
 
     try {
-      // Fetch mp3 URL from yt-dlp-stream (same API as play/download commands)
-      const apiRes = await axios.get<YtDlpStreamResponse>(
-        `${YTDL_API}?=${encodeURIComponent(link)}`,
-        { timeout: 120_000, headers: { Accept: 'application/json' } },
+      // New API: request music URL using the YouTube URL.
+      const { data: apiData } = await axios.get<PikaApiResponse>(
+        API_BASE,
+        {
+          params: { url: youtubeUrl },
+          timeout: 120_000,
+          headers: { Accept: 'application/json' },
+        },
       );
 
-      if (apiRes.data?.error) throw new Error(apiRes.data.error);
-
-      const mp3Url = apiRes.data?.media?.mp3;
-      if (!mp3Url || !mp3Url.startsWith('http')) {
-        if (downloadingId) {
-          await chat.unsendMessage(String(downloadingId)).catch(() => {});
-        }
-        await chat.replyMessage({
-          style: MessageStyle.MARKDOWN,
-          message:
-            `❌ **Download Failed**\n\n` +
-            `The download service did not return a valid audio URL.`,
-        });
-        return;
+      if (!apiData.success) {
+        throw new Error(apiData.error || 'Music API request failed.');
       }
 
-      // Download into memory buffer — no temp file, no race condition
-      const { data: audioData } = await axios.get<ArrayBuffer>(mp3Url, {
-        responseType: 'arraybuffer',
-        timeout: 60_000,
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-      });
+      const audioUrl = apiData.download?.music;
+
+      if (!audioUrl || !audioUrl.startsWith('http')) {
+        throw new Error(
+          'API did not return a valid download.music URL.',
+        );
+      }
+
+      const { data: audioData } = await axios.get<ArrayBuffer>(
+        audioUrl,
+        {
+          responseType: 'arraybuffer',
+          timeout: 120_000,
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+        },
+      );
 
       const audioBuffer = Buffer.from(audioData);
 
       if (!audioBuffer.length) {
-        if (downloadingId) {
-          await chat.unsendMessage(String(downloadingId)).catch(() => {});
-        }
-        await chat.replyMessage({
-          style: MessageStyle.MARKDOWN,
-          message: `❌ **Download Failed**\n\nEmpty file received.`,
-        });
-        return;
+        throw new Error('The downloaded audio file is empty.');
       }
 
       if (downloadingId) {
@@ -323,11 +271,12 @@ export const onReply = {
         style: MessageStyle.MARKDOWN,
         message:
           `🎵 **Now Sending**\n\n` +
-          `**Track:** _${truncate(video.title, 36)}_\n` +
-          `**Length:** ${video.duration ?? '—'}`,
+          `**Track:** _${truncate(apiData.title || track.title, 36)}_\n` +
+          `**Length:** ${track.duration ?? '—'}\n` +
+          `**Size:** ${(audioBuffer.length / (1024 * 1024)).toFixed(2)} MB`,
         attachment: [
           {
-            name: `${safeName}.mp3`,
+            name: `${safeName}.m4a`,
             stream: audioBuffer,
           },
         ],
@@ -342,39 +291,28 @@ export const onReply = {
       await chat.replyMessage({
         style: MessageStyle.MARKDOWN,
         message:
-          `❌ **Unexpected Error**\n\n` +
+          `❌ **Music Download Failed**\n\n` +
           `${error.message ?? 'Unknown error occurred.'}`,
       });
     }
   },
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Helpers
-// ─────────────────────────────────────────────────────────────────────────────
-
 function formatSearchResults(
   query: string,
   results: MusicItem[],
 ): string {
   const rows = results
-    .map((video, index) => {
-      const title = truncate(video.title, 38);
-      const duration = video.duration ?? '—';
-
-      return (
-        `**${index + 1}.** ${title}\n` +
-        `⏱️ ${duration}`
-      );
-    })
+    .map((video, index) =>
+      `**${index + 1}.** ${truncate(video.title, 38)}\n` +
+      `⏱️ ${video.duration ?? '—'}`,
+    )
     .join('\n\n');
 
   return (
     `🎵 **Music Search Results**\n\n` +
     `**Query:** _${truncate(query, 28)}_\n` +
-    `**Found:** ${results.length} result${
-      results.length !== 1 ? 's' : ''
-    }\n\n` +
+    `**Found:** ${results.length} result${results.length !== 1 ? 's' : ''}\n\n` +
     `${rows}\n\n` +
     `Reply with a number between **1** and **${results.length}**.`
   );

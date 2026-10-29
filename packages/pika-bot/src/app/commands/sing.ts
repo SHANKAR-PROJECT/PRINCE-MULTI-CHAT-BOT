@@ -43,7 +43,7 @@ interface PikaApiResponse {
   };
 }
 
-const API_BASE = 'https://prince-yt-dlp.vercel.app/api/info';
+const API_BASE = 'https://prince-yt-dlp.vercel.app/api/music';
 
 const STATE = {
   awaiting_selection: 'awaiting_selection',

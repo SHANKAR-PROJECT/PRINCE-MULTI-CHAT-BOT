@@ -160,10 +160,7 @@ export default function BotSettingsPage() {
         const auth = await botService.getWhatsAppAuth(bot.sessionId)
         if (cancelled) return
         setWhatsappAuth(auth)
-        setWhatsappLinkError(null)
-        if (!['linked', 'logged-out', 'error'].includes(auth.status)) {
-          timer = window.setTimeout(() => void poll(), 3000)
-        }
+        timer = window.setTimeout(() => void poll(), 3000)
       } catch (pollError) {
         if (cancelled) return
         setWhatsappLinkError(
@@ -655,7 +652,6 @@ export default function BotSettingsPage() {
                 color="primary"
                 onClick={() => void handleWhatsAppPairing()}
                 disabled={
-                  !isActive ||
                   !whatsappAuth?.attemptId ||
                   whatsappAuth.status !== 'qr' ||
                   !whatsappPairingPhone.trim()

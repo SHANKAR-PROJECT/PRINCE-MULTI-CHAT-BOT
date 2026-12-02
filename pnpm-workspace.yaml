@@ -1,0 +1,17 @@
+packages:
+  - packages/pika-bot
+  - packages/database
+  - packages/database/adapters/json
+  - packages/database/adapters/neondb
+  - packages/database/adapters/mongodb
+  - packages/web
+  - fca-pika-bot
+  - fca-prince
+
+onlyBuiltDependencies:
+  - '@google/genai'
+  - '@signalapp/libsignal-client'
+  - '@whiskeysockets/baileys'
+  - esbuild
+  - protobufjs
+  - sharp
